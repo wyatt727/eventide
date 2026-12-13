@@ -128,6 +128,11 @@ export function normalizeProject(p) {
   p.assets.images = p.assets.images || {};
   p.assets.sounds = p.assets.sounds || {};
   p.extensions = Array.isArray(p.extensions) ? p.extensions : [];
+  // palette (optional): the pixel editor's custom palette, a list of '#rrggbb' colors saved with the project.
+  if (p.palette !== undefined) {
+    if (Array.isArray(p.palette)) p.palette = [...new Set(p.palette.map((c) => String(c).toLowerCase()).filter((c) => /^#[0-9a-f]{6}$/.test(c)))];
+    else delete p.palette;
+  }
   p.frames = Array.isArray(p.frames) && p.frames.length ? p.frames : [newFrame('Frame 1', p.settings)];
   for (const o of Object.values(p.objects)) {
     o.values = o.values || {};
@@ -154,6 +159,13 @@ export function normalizeProject(p) {
     for (const i of f.instances) {
       i.id = i.id || uid('ins');
       i.layer = Math.min(Math.max(0, i.layer | 0), f.layers.length - 1);
+      // scaleX/scaleY (optional, Actives): how far the placed copy is stretched; missing means 1 (picture size).
+      for (const k of ['scaleX', 'scaleY']) {
+        if (i[k] === undefined) continue;
+        const v = Number(i[k]);
+        if (!Number.isFinite(v) || v <= 0 || v === 1) delete i[k];
+        else i[k] = v;
+      }
     }
     f.events = Array.isArray(f.events) ? f.events : [];
     walkEvents(f.events, (item) => {

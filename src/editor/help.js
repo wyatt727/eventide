@@ -75,7 +75,7 @@ const TOPICS = {
     h('p', null, 'An Eventide game is an application made of frames (levels, menus, screens). Each frame holds objects you place with the mouse and a list of events that make them behave.'),
     h('ol', null,
       h('li', null, 'Storyboard: add, rename and order your frames, and set the window size and speed of the game.'),
-      h('li', null, 'Frame editor: drag objects from the Objects panel onto the frame. Select, move, resize, copy and paste them. Use layers for backgrounds and the HUD.'),
+      h('li', null, 'Frame editor: drag objects from the Objects panel onto the frame. Select, move, copy and paste them, and resize them by dragging the edges or corners (the lock button keeps proportions). Use layers for backgrounds and the HUD.'),
       h('li', null, 'Properties: the panel on the right edits whatever is selected: the application, a frame, an object or a layer.'),
       h('li', null, 'Events: each row is an event with its conditions on the left. Each column is an object. Tick the cell where a row meets a column to give that object actions when the conditions are true.'),
       h('li', null, 'Run: press ', kbd('runApp'), ' to run the whole game, or ', kbd('runFrame'), ' to test just this frame.')),
@@ -149,7 +149,7 @@ const TOPICS = {
       h('ul', null, ...r.items.map((t) => h('li', null, t))))),
     h('p', { class: 'muted' }, 'Try the second sample (File > Open the second sample) or start from the template (File > New from the starter template) to see these in use.'))],
   about: ['About', () => h('div', null,
-    h('h2', null, 'Eventide 1.1'),
+    h('h2', null, `Eventide ${WHATS_NEW[0].version}`),
     h('p', null, 'A browser game engine with a storyboard, a frame editor and an event grid. It is written in plain JavaScript, and the editor and the games run in any modern browser.'),
     h('p', null, 'Projects are plain JSON. Exported games are self-contained HTML. Neither needs a server or an account.'))],
 };

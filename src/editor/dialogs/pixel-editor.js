@@ -6,52 +6,20 @@ import { h, loadImageEl, isTypingTarget, pickFiles, readFileAs } from '../dom.js
 import { icon } from '../icons.js';
 import { app } from '../app.js';
 import { openDialog, confirmDialog } from '../ui/dialogs.js';
+import { prefs, setPref } from '../prefs.js';
+import {
+  MAX_SIZE, CLEAR, Bitmap, cropBitmap, isBlankBitmap, flipBitmap, rotateBitmap, hexToRgb, rgbToHex, clampSize, normalizeHex,
+  makePlot, stamp, drawLine, drawRect, drawEllipse, constrainEnd, fillAt, ANCHORS, resizeCanvas as resizeBitmapCanvas,
+  describeCanvasChange, PALETTES, normalizePalette, addToPalette, removeFromPalette, pictureColors,
+} from '../pixel-ops.js';
 
-export const MAX_SIZE = 1024;
+// The drawing math lives in ../pixel-ops.js (no DOM, unit tested). These stay exported from here for older imports.
+export { MAX_SIZE, Bitmap, cropBitmap, isBlankBitmap };
 export const IMAGE_ACCEPT = 'image/png,image/gif,image/jpeg,image/webp,image/bmp,image/svg+xml,.png,.gif,.jpg,.jpeg,.webp,.bmp,.svg';
 
-// An original 16-color palette (dark to light, then warm and cool accents).
-const PALETTE = [
-  '#000000', '#1c1f2b', '#3d4257', '#727a93', '#b7bfd1', '#ffffff', '#5b2a1e', '#a8492f',
-  '#e3793c', '#f4c95d', '#fff1b8', '#3f7d3a', '#86c25a', '#2b5f8f', '#56a8e0', '#9a5fc4',
-];
+const cssVar = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
-const CLEAR = [0, 0, 0, 0];
-
-// ---------------------------------------------------------------- bitmaps
-export class Bitmap {
-  constructor(w, h, data = null) {
-    this.w = w;
-    this.h = h;
-    this.data = data || new Uint8ClampedArray(w * h * 4);
-  }
-
-  clone() {
-    return new Bitmap(this.w, this.h, new Uint8ClampedArray(this.data));
-  }
-
-  inside(x, y) {
-    return x >= 0 && y >= 0 && x < this.w && y < this.h;
-  }
-
-  get(x, y) {
-    if (!this.inside(x, y)) return null;
-    const i = (y * this.w + x) * 4;
-    const d = this.data;
-    return [d[i], d[i + 1], d[i + 2], d[i + 3]];
-  }
-
-  set(x, y, c) {
-    if (!this.inside(x, y)) return;
-    const i = (y * this.w + x) * 4;
-    const d = this.data;
-    d[i] = c[0];
-    d[i + 1] = c[1];
-    d[i + 2] = c[2];
-    d[i + 3] = c[3];
-  }
-}
-
+// ---------------------------------------------------------------- bitmaps (DOM side)
 /** Read the pixels of a loaded image element at w x h. */
 export function imageToBitmap(img, w, h) {
   const c = document.createElement('canvas');
@@ -73,24 +41,6 @@ export function bitmapToCanvas(bm, canvas = null) {
 
 export function bitmapToDataUrl(bm) {
   return bitmapToCanvas(bm).toDataURL('image/png');
-}
-
-/** Copy a rectangle out of a bitmap (parts outside stay transparent). */
-export function cropBitmap(bm, x, y, w, h) {
-  const out = new Bitmap(w, h);
-  for (let yy = 0; yy < h; yy++) {
-    for (let xx = 0; xx < w; xx++) {
-      const c = bm.get(x + xx, y + yy);
-      if (c) out.set(xx, yy, c);
-    }
-  }
-  return out;
-}
-
-export function isBlankBitmap(bm) {
-  const d = bm.data;
-  for (let i = 3; i < d.length; i += 4) if (d[i]) return false;
-  return true;
 }
 
 /** Decode a picture file into a bitmap. Resolves to { name, bm } or null. */
@@ -129,126 +79,76 @@ export async function importImageFiles(files) {
   return ids;
 }
 
-// ---------------------------------------------------------------- color helpers
-const hexToRgb = (hex) => {
-  const m = /^#?([0-9a-f]{6})$/i.exec(String(hex).trim());
-  const n = m ? parseInt(m[1], 16) : 0;
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+// ---------------------------------------------------------------- canvas size dialog
+const ANCHOR_ARROWS = { tl: '\u2196', tc: '\u2191', tr: '\u2197', ml: '\u2190', mc: '\u2022', mr: '\u2192', bl: '\u2199', bc: '\u2193', br: '\u2198' };
+const ANCHOR_NAMES = {
+  tl: 'top-left', tc: 'top', tr: 'top-right', ml: 'left', mc: 'middle', mr: 'right', bl: 'bottom-left', bc: 'bottom', br: 'bottom-right',
 };
-const rgbToHex = (c) => `#${c.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('')}`;
-const sameColor = (a, b) => (a[3] === 0 && b[3] === 0) || (a[0] === b[0] && a[1] === b[1] && a[2] === b[2] && a[3] === b[3]);
-const clampSize = (v) => Math.max(1, Math.min(MAX_SIZE, Math.round(Number(v) || 1)));
-const cssVar = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
 
-// ---------------------------------------------------------------- drawing operations
-function stamp(bm, x, y, size, c) {
-  const o = Math.floor((size - 1) / 2);
-  for (let dy = 0; dy < size; dy++) for (let dx = 0; dx < size; dx++) bm.set(x - o + dx, y - o + dy, c);
-}
-
-function drawLine(bm, x0, y0, x1, y1, size, c) {
-  const dx = Math.abs(x1 - x0);
-  const dy = -Math.abs(y1 - y0);
-  const sx = x0 < x1 ? 1 : -1;
-  const sy = y0 < y1 ? 1 : -1;
-  let err = dx + dy;
-  let x = x0;
-  let y = y0;
-  for (;;) {
-    stamp(bm, x, y, size, c);
-    if (x === x1 && y === y1) break;
-    const e2 = 2 * err;
-    if (e2 >= dy) {
-      err += dy;
-      x += sx;
-    }
-    if (e2 <= dx) {
-      err += dx;
-      y += sy;
-    }
+/** Ask for a new canvas size and where the existing picture stays. Resolves to { w, h, anchor } or null. */
+function askCanvasSize(w, hh, startAnchor = 'mc') {
+  let anchor = ANCHORS.includes(startAnchor) ? startAnchor : 'mc';
+  const wi = h('input', { class: 'input num', type: 'number', min: 1, max: MAX_SIZE, value: w, 'aria-label': 'New width' });
+  const hi = h('input', { class: 'input num', type: 'number', min: 1, max: MAX_SIZE, value: hh, 'aria-label': 'New height' });
+  const hint = h('div', { class: 'hint pxe-size-hint' }, '');
+  const cells = ANCHORS.map((a) => h('button', {
+    type: 'button', class: 'pxe-anchor-cell', title: `Keep the picture at the ${ANCHOR_NAMES[a]}`, 'aria-label': `Anchor ${ANCHOR_NAMES[a]}`,
+    dataset: { anchor: a }, onclick: () => { anchor = a; update(); },
+  }));
+  const grid = h('div', { class: 'pxe-anchor', role: 'group', 'aria-label': 'Where the picture stays' }, cells);
+  function update() {
+    // Arrows point away from the anchor, toward where space is added (Aseprite-style).
+    const ai = ANCHORS.indexOf(anchor);
+    const ar = Math.floor(ai / 3);
+    const ac = ai % 3;
+    cells.forEach((c, i) => {
+      const r = Math.floor(i / 3);
+      const col = i % 3;
+      const on = i === ai;
+      c.classList.toggle('on', on);
+      c.setAttribute('aria-pressed', on ? 'true' : 'false');
+      const dr = Math.sign(r - ar);
+      const dc = Math.sign(col - ac);
+      const key = on ? 'mc' : ANCHORS[(dr + 1) * 3 + (dc + 1)];
+      c.textContent = Math.abs(r - ar) > 1 || Math.abs(col - ac) > 1 ? '' : ANCHOR_ARROWS[key];
+    });
+    hint.textContent = describeCanvasChange(w, hh, clampSize(wi.value), clampSize(hi.value), anchor);
   }
-}
-
-function drawRect(bm, x0, y0, x1, y1, size, c, filled) {
-  const l = Math.min(x0, x1);
-  const r = Math.max(x0, x1);
-  const t = Math.min(y0, y1);
-  const b = Math.max(y0, y1);
-  if (filled) {
-    for (let y = t; y <= b; y++) for (let x = l; x <= r; x++) bm.set(x, y, c);
-    return;
-  }
-  drawLine(bm, l, t, r, t, size, c);
-  drawLine(bm, l, b, r, b, size, c);
-  drawLine(bm, l, t, l, b, size, c);
-  drawLine(bm, r, t, r, b, size, c);
-}
-
-/** Contiguous fill (4-way) of every pixel matching the clicked color exactly. */
-function floodFill(bm, x, y, c) {
-  const target = bm.get(x, y);
-  if (!target || sameColor(target, c)) return false;
-  const seen = new Uint8Array(bm.w * bm.h);
-  const stack = [x, y];
-  while (stack.length) {
-    const py = stack.pop();
-    const px = stack.pop();
-    if (!bm.inside(px, py)) continue;
-    const k = py * bm.w + px;
-    if (seen[k]) continue;
-    seen[k] = 1;
-    if (!sameColor(bm.get(px, py), target)) continue;
-    bm.set(px, py, c);
-    stack.push(px + 1, py, px - 1, py, px, py + 1, px, py - 1);
-  }
-  return true;
-}
-
-function flipBitmap(bm, horizontal) {
-  const out = new Bitmap(bm.w, bm.h);
-  for (let y = 0; y < bm.h; y++) {
-    for (let x = 0; x < bm.w; x++) {
-      out.set(horizontal ? bm.w - 1 - x : x, horizontal ? y : bm.h - 1 - y, bm.get(x, y));
-    }
-  }
-  return out;
-}
-
-function rotateBitmap(bm) {
-  // 90 degrees clockwise: width and height swap.
-  const out = new Bitmap(bm.h, bm.w);
-  for (let y = 0; y < bm.h; y++) for (let x = 0; x < bm.w; x++) out.set(bm.h - 1 - y, x, bm.get(x, y));
-  return out;
-}
-
-function askCanvasSize(w, hh) {
-  const wi = h('input', { class: 'input num', type: 'number', min: 1, max: MAX_SIZE, value: w });
-  const hi = h('input', { class: 'input num', type: 'number', min: 1, max: MAX_SIZE, value: hh });
-  const anchor = h('select', { class: 'input' }, h('option', { value: 'tl' }, 'Keep the picture at the top-left'), h('option', { value: 'center' }, 'Keep the picture centered'), h('option', { value: 'bc' }, 'Keep the picture at the bottom center'));
+  wi.addEventListener('input', update);
+  hi.addEventListener('input', update);
+  update();
   return openDialog({
     title: 'Canvas size',
-    width: 360,
+    width: 380,
+    className: 'pxe-size-dlg',
     content: h('div', { class: 'form' },
+      h('div', { class: 'muted small' }, `Now ${w} x ${hh}. The art keeps its size; only the canvas around it changes.`),
       h('div', { class: 'row' }, h('label', { class: 'field-label' }, 'Width'), wi, h('label', { class: 'field-label' }, 'Height'), hi),
-      h('div', { class: 'field' }, h('label', { class: 'field-label' }, 'Existing pixels'), anchor),
-      h('div', { class: 'hint' }, `Pixels outside the new size are cut off. Up to ${MAX_SIZE} x ${MAX_SIZE}.`)),
+      h('div', { class: 'field' }, h('label', { class: 'field-label' }, 'Keep the picture at'), grid),
+      hint,
+      h('div', { class: 'hint' }, `Up to ${MAX_SIZE} x ${MAX_SIZE}. You can undo this.`)),
     buttons: [
       { label: 'Cancel', value: null },
-      { label: 'Resize', primary: true, onClick: () => ({ w: clampSize(wi.value), h: clampSize(hi.value), anchor: anchor.value }) },
+      { label: 'Resize canvas', primary: true, onClick: () => ({ w: clampSize(wi.value), h: clampSize(hi.value), anchor }) },
     ],
   }).result.then((v) => v || null);
 }
 
 // ---------------------------------------------------------------- the editor window
 const TOOLS = [
-  { id: 'pencil', icon: 'pencil', label: 'Pencil', key: 'b' },
+  { id: 'pencil', icon: 'pencil', label: 'Pencil', key: 'b', tip: 'Shift-click draws a straight line from the last point.' },
   { id: 'eraser', icon: 'eraser', label: 'Eraser', key: 'e' },
-  { id: 'line', icon: 'line', label: 'Line', key: 'l' },
-  { id: 'rect', icon: 'rect', label: 'Rectangle', key: 'r' },
-  { id: 'fill', icon: 'bucket', label: 'Fill', key: 'g' },
-  { id: 'picker', icon: 'picker', label: 'Pick a color', key: 'i' },
+  { id: 'line', icon: 'line', label: 'Line', key: 'l', tip: 'Hold Shift for straight or 45-degree lines.' },
+  { id: 'rect', icon: 'rect', label: 'Rectangle', key: 'r', tip: 'Hold Shift for a square.' },
+  { id: 'ellipse', icon: 'ellipse', label: 'Circle / oval', key: 'o', tip: 'Hold Shift for a perfect circle.' },
+  { id: 'fill', icon: 'bucket', label: 'Fill', key: 'g', tip: 'Shift-click replaces that color everywhere.' },
+  { id: 'picker', icon: 'picker', label: 'Pick a color', key: 'i', tip: 'Alt-click picks with any tool.' },
   { id: 'hotspot', icon: 'target', label: 'Hotspot', key: 'h', needsHotspot: true },
 ];
+const SHAPES = ['line', 'rect', 'ellipse'];
+const BRUSH_TOOLS = ['pencil', 'eraser', 'line', 'rect', 'ellipse'];
+const CUSTOM = 'custom';
+const PICTURE = 'picture';
 
 function runEditor(bitmap, { title, hotspot }) {
   const hasHot = !!hotspot;
@@ -259,7 +159,10 @@ function runEditor(bitmap, { title, hotspot }) {
     size: 1,
     color: [0, 0, 0, 255],
     filled: false,
-    grid: true,
+    perfect: false,
+    mirrorX: false,
+    mirrorY: false,
+    grid: prefs.pixelGrid !== false,
     z: 8,
     ox: 0,
     oy: 0,
@@ -272,8 +175,11 @@ function runEditor(bitmap, { title, hotspot }) {
     space: false,
     fitted: false,
     recent: [],
+    lastPaint: null, // last pencil/eraser point, for Shift-click lines
+    anchor: 'mc',
   };
   let drag = null;
+  const mirror = () => ({ x: S.mirrorX, y: S.mirrorY });
 
   // ---- elements
   const canvas = h('canvas', { class: 'pxe-canvas', tabIndex: 0, 'aria-label': 'Picture canvas' });
@@ -304,12 +210,13 @@ function runEditor(bitmap, { title, hotspot }) {
   const toolBar = h('div', { class: 'pxe-tools', role: 'toolbar', 'aria-label': 'Drawing tools' });
   for (const t of TOOLS) {
     if (t.needsHotspot && !hasHot) continue;
-    const b = h('button', { class: 'icon-btn pxe-tool', title: `${t.label} (${t.key.toUpperCase()})`, 'aria-label': t.label, dataset: { tool: t.id }, onclick: () => setTool(t.id) }, icon(t.icon, 18));
+    const tip = `${t.label} (${t.key.toUpperCase()})${t.tip ? `. ${t.tip}` : ''}`;
+    const b = h('button', { class: 'icon-btn pxe-tool', title: tip, 'aria-label': t.label, dataset: { tool: t.id }, onclick: () => setTool(t.id) }, icon(t.icon, 18));
     toolButtons.set(t.id, b);
     toolBar.appendChild(b);
   }
   toolBar.appendChild(h('div', { class: 'pxe-sep' }));
-  const sizeButtons = [1, 2, 3, 4].map((n) => h('button', { class: 'icon-btn pxe-size', title: `Brush size ${n} ([ and ] change it)`, dataset: { size: n }, onclick: () => setSize(n) }, h('span', { class: 'pxe-dot', style: { width: `${2 + n * 2}px`, height: `${2 + n * 2}px` } })));
+  const sizeButtons = [1, 2, 3, 4].map((n) => h('button', { class: 'icon-btn pxe-size', title: `Brush size ${n} ([ and ] change it)`, 'aria-label': `Brush size ${n}`, dataset: { size: n }, onclick: () => setSize(n) }, h('span', { class: 'pxe-dot', style: { width: `${2 + n * 2}px`, height: `${2 + n * 2}px` } })));
   sizeButtons.forEach((b) => toolBar.appendChild(b));
   toolBar.appendChild(h('div', { class: 'pxe-sep' }));
   const undoBtn = h('button', { class: 'icon-btn', title: 'Undo (Ctrl+Z)', 'aria-label': 'Undo', onclick: () => undo() }, icon('undo', 18));
@@ -319,22 +226,46 @@ function runEditor(bitmap, { title, hotspot }) {
     h('button', { class: 'icon-btn', title: 'Flip left-right', 'aria-label': 'Flip horizontally', onclick: () => transform((bm) => flipBitmap(bm, true), (x, y, bm) => [bm.w - x, y]) }, icon('flipH', 18)),
     h('button', { class: 'icon-btn', title: 'Flip upside down', 'aria-label': 'Flip vertically', onclick: () => transform((bm) => flipBitmap(bm, false), (x, y, bm) => [x, bm.h - y]) }, icon('flipV', 18)),
     h('button', { class: 'icon-btn', title: 'Rotate 90 degrees clockwise', 'aria-label': 'Rotate', onclick: () => transform(rotateBitmap, (x, y, bm) => [bm.h - y, x]) }, icon('rotate', 18)),
-    h('button', { class: 'icon-btn', title: 'Canvas size...', 'aria-label': 'Canvas size', onclick: () => resizeCanvas() }, icon('frame', 18)),
-    h('button', { class: 'icon-btn', title: 'Clear the picture', 'aria-label': 'Clear', onclick: () => { pushUndo(); S.bm.data.fill(0); changed(); } }, icon('trash', 18)),
+    h('button', { class: 'icon-btn pxe-canvas-size', title: 'Canvas size: add or cut space around the picture without stretching it', 'aria-label': 'Canvas size', onclick: () => resizeCanvas() }, icon('frame', 18)),
+    h('button', { class: 'icon-btn pxe-clear', title: 'Clear the picture (you can undo it)', 'aria-label': 'Clear picture', onclick: () => clearPicture() }, icon('trash', 18)),
   );
 
   // color side panel
-  const colorInput = h('input', { type: 'color', class: 'pxe-color', value: '#000000', title: 'Drawing color' });
+  const colorInput = h('input', { type: 'color', class: 'pxe-color', value: '#000000', title: 'Drawing color (any color)' });
   const alphaInput = h('input', { type: 'range', min: 0, max: 255, value: 255, class: 'pxe-alpha', title: 'Opacity' });
   const alphaNum = h('span', { class: 'muted small pxe-alpha-num' }, '100%');
   const hexInput = h('input', { class: 'input mono pxe-hex', type: 'text', value: '#000000', spellcheck: 'false', 'aria-label': 'Color code' });
   const swatch = h('div', { class: 'pxe-current checker' }, h('div', { class: 'pxe-current-fill' }));
-  const palette = h('div', { class: 'pxe-palette' }, PALETTE.map((hex) => h('button', {
-    class: 'pxe-swatch', title: hex, style: { background: hex }, onclick: () => setColor([...hexToRgb(hex), 255]),
-  })));
+
+  // palettes: the classic presets, the project's own custom palette, and the colors already in this picture
+  const knownPalette = (id) => id === CUSTOM || id === PICTURE || PALETTES.some((p) => p.id === id);
+  let paletteId = knownPalette(prefs.pixelPalette) ? prefs.pixelPalette : PALETTES[0].id;
+  const paletteSelect = h('select', { class: 'input pxe-pal-select', 'aria-label': 'Palette', title: 'Which palette to show' },
+    PALETTES.map((p) => h('option', { value: p.id }, `${p.name} (${p.colors.length})`)),
+    h('option', { value: CUSTOM }, 'My palette (saved with the project)'),
+    h('option', { value: PICTURE }, 'Colors in this picture'));
+  paletteSelect.value = paletteId;
+  const palette = h('div', { class: 'pxe-palette pxe-pal-main', role: 'listbox', 'aria-label': 'Palette colors' });
+  const palAdd = h('button', { class: 'btn small pxe-pal-add', title: 'Add the drawing color to your palette', onclick: () => editCustom('add') }, icon('plus', 14), 'Add color');
+  const palRemove = h('button', { class: 'btn small pxe-pal-remove', title: 'Take the drawing color out of your palette', onclick: () => editCustom('remove') }, icon('minus', 14), 'Remove');
+  const palTools = h('div', { class: 'row pxe-pal-tools' }, palAdd, palRemove);
+  const palNote = h('div', { class: 'hint pxe-pal-note' }, '');
+  paletteSelect.addEventListener('change', () => {
+    paletteId = paletteSelect.value;
+    setPref('pixelPalette', paletteId);
+    renderPalette();
+  });
+
   const recentEl = h('div', { class: 'pxe-palette pxe-recent' });
-  const filledBox = h('input', { type: 'checkbox', onchange: (e) => { S.filled = e.target.checked; } });
-  const gridBox = h('input', { type: 'checkbox', checked: true, onchange: (e) => { S.grid = e.target.checked; draw(); } });
+  const check = (label, checked, onchange, title = '') => {
+    const box = h('input', { type: 'checkbox', checked, onchange: (e) => onchange(e.target.checked) });
+    return [box, h('label', { class: 'field field-bool', title }, box, h('span', null, label))];
+  };
+  const [, filledRow] = check('Filled shapes', false, (v) => { S.filled = v; }, 'Rectangles and circles are filled in.');
+  const [, perfectRow] = check('Perfect square / circle', false, (v) => { S.perfect = v; draw(); }, 'Same as holding Shift: rectangles become squares, ovals become circles.');
+  const [mirrorXBox, mirrorXRow] = check('Mirror left-right', false, (v) => { S.mirrorX = v; draw(); }, 'Everything you draw is copied onto the other side.');
+  const [mirrorYBox, mirrorYRow] = check('Mirror up-down', false, (v) => { S.mirrorY = v; draw(); }, 'Everything you draw is copied onto the top or bottom half.');
+  const [gridBox, gridRow] = check('Pixel grid', S.grid, (v) => setGrid(v), "Lines between pixels when zoomed in (Ctrl+')");
   const hotX = h('input', { class: 'input num', type: 'number', step: 1, value: S.hx, 'aria-label': 'Hotspot X' });
   const hotY = h('input', { class: 'input num', type: 'number', step: 1, value: S.hy, 'aria-label': 'Hotspot Y' });
   const sizeInfo = h('div', { class: 'muted small' }, '');
@@ -346,13 +277,14 @@ function runEditor(bitmap, { title, hotspot }) {
       h('div', { class: 'pxe-label' }, 'Color'),
       h('div', { class: 'row' }, swatch, colorInput, hexInput),
       h('div', { class: 'row' }, h('span', { class: 'muted small' }, 'Opacity'), alphaInput, alphaNum),
+      paletteSelect,
       palette,
+      palTools,
+      palNote,
       h('div', { class: 'pxe-label' }, 'Recent'),
       recentEl,
       h('div', { class: 'hint' }, 'Right-click draws with transparency. Alt-click picks a color.')),
-    h('div', { class: 'pxe-block' },
-      h('label', { class: 'field field-bool' }, filledBox, h('span', null, 'Filled rectangles')),
-      h('label', { class: 'field field-bool' }, gridBox, h('span', null, 'Pixel grid'))),
+    h('div', { class: 'pxe-block pxe-options' }, filledRow, perfectRow, mirrorXRow, mirrorYRow, gridRow),
     h('div', { class: 'pxe-block' },
       h('div', { class: 'pxe-label' }, 'Zoom'),
       h('div', { class: 'row' },
@@ -360,7 +292,7 @@ function runEditor(bitmap, { title, hotspot }) {
         zoomLabel,
         h('button', { class: 'icon-btn', title: 'Zoom in (+)', 'aria-label': 'Zoom in', onclick: () => zoomBy(1) }, icon('zoomIn', 16)),
         h('button', { class: 'btn small', title: 'Fit the picture (0)', onclick: () => fit() }, 'Fit')),
-      h('div', { class: 'hint' }, 'Mouse wheel zooms. Drag with the middle button or hold Space to move around.')),
+      h('div', { class: 'hint' }, 'Mouse wheel zooms. Drag with the middle button or hold Space to move around. Two fingers pinch and pan.')),
     hasHot ? h('div', { class: 'pxe-block' },
       h('div', { class: 'pxe-label' }, 'Hotspot'),
       h('div', { class: 'row' }, 'x', hotX, 'y', hotY),
@@ -376,7 +308,10 @@ function runEditor(bitmap, { title, hotspot }) {
     if (id === 'hotspot' && !hasHot) return;
     if (id === 'picker' && S.tool !== 'picker') S.toolBeforePick = S.tool;
     S.tool = id;
-    for (const [tid, b] of toolButtons) b.classList.toggle('on', tid === id);
+    for (const [tid, b] of toolButtons) {
+      b.classList.toggle('on', tid === id);
+      b.setAttribute('aria-pressed', tid === id ? 'true' : 'false');
+    }
     canvas.dataset.tool = id;
     draw();
   }
@@ -384,6 +319,13 @@ function runEditor(bitmap, { title, hotspot }) {
   function setSize(n) {
     S.size = Math.max(1, Math.min(4, n));
     sizeButtons.forEach((b) => b.classList.toggle('on', Number(b.dataset.size) === S.size));
+    draw();
+  }
+
+  function setGrid(on) {
+    S.grid = !!on;
+    gridBox.checked = S.grid;
+    setPref('pixelGrid', S.grid);
     draw();
   }
 
@@ -397,6 +339,7 @@ function runEditor(bitmap, { title, hotspot }) {
     }
     alphaNum.textContent = `${Math.round((S.color[3] / 255) * 100)}%`;
     swatch.firstChild.style.background = `rgba(${S.color[0]},${S.color[1]},${S.color[2]},${S.color[3] / 255})`;
+    markPaletteColor();
   }
 
   function noteRecent() {
@@ -410,21 +353,82 @@ function runEditor(bitmap, { title, hotspot }) {
     }));
   }
 
+  // ---- palettes
+  const customColors = () => normalizePalette((app.project && app.project.palette) || []);
+  function paletteColors() {
+    if (paletteId === CUSTOM) return customColors();
+    if (paletteId === PICTURE) return pictureColors(S.bm);
+    return (PALETTES.find((p) => p.id === paletteId) || PALETTES[0]).colors;
+  }
+
+  function renderPalette() {
+    const colors = paletteColors();
+    palette.replaceChildren(...colors.map((hex) => h('button', {
+      class: 'pxe-swatch', title: hex, role: 'option', 'aria-label': hex, dataset: { hex }, style: { background: hex },
+      onclick: () => setColor([...hexToRgb(hex), 255]),
+    })));
+    palette.dataset.palette = paletteId;
+    const custom = paletteId === CUSTOM;
+    palTools.hidden = !custom;
+    palNote.hidden = !(custom || paletteId === PICTURE) || colors.length > 0;
+    palNote.textContent = custom
+      ? 'Your palette is empty. Pick a color, then Add color. It is saved with the project.'
+      : 'No colors in the picture yet.';
+    markPaletteColor();
+  }
+
+  function markPaletteColor() {
+    const hex = rgbToHex(S.color);
+    let found = false;
+    for (const b of palette.children) {
+      const on = S.color[3] === 255 && b.dataset.hex === hex;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+      if (on) found = true;
+    }
+    if (paletteId === CUSTOM) {
+      palAdd.disabled = found || customColors().length >= 256;
+      palRemove.disabled = !found;
+    }
+  }
+
+  function editCustom(kind) {
+    if (!app.project) return;
+    const hex = rgbToHex(S.color);
+    const cur = customColors();
+    const next = kind === 'add' ? addToPalette(cur, hex) : removeFromPalette(cur, hex);
+    if (next.length === cur.length) return;
+    app.commit(kind === 'add' ? 'Add a palette color' : 'Remove a palette color', (p) => {
+      if (next.length) p.palette = next;
+      else delete p.palette;
+    });
+    renderPalette();
+  }
+
+  let pictureTimer = 0;
+  function refreshPicturePalette() {
+    if (paletteId !== PICTURE) return;
+    clearTimeout(pictureTimer);
+    pictureTimer = setTimeout(renderPalette, 200);
+  }
+
   colorInput.addEventListener('input', () => {
     hexInput.value = colorInput.value;
     setColor([...hexToRgb(colorInput.value), Number(alphaInput.value)], { fromInputs: true });
   });
   hexInput.addEventListener('change', () => {
-    const v = hexInput.value.trim().startsWith('#') ? hexInput.value.trim() : `#${hexInput.value.trim()}`;
-    if (!/^#[0-9a-f]{6}$/i.test(v)) {
+    const v = normalizeHex(hexInput.value);
+    if (!v) {
       hexInput.value = rgbToHex(S.color);
       return;
     }
-    colorInput.value = v.toLowerCase();
+    hexInput.value = v;
+    colorInput.value = v;
     setColor([...hexToRgb(v), Number(alphaInput.value)], { fromInputs: true });
   });
   alphaInput.addEventListener('input', () => setColor([S.color[0], S.color[1], S.color[2], Number(alphaInput.value)], { fromInputs: true }));
 
+  // ---- undo
   function snapshot() {
     return { bm: S.bm.clone(), hx: S.hx, hy: S.hy };
   }
@@ -447,12 +451,16 @@ function runEditor(bitmap, { title, hotspot }) {
     if (!S.undo.length) return;
     S.redo.push(snapshot());
     restore(S.undo.pop());
+    S.lastPaint = null;
+    refreshPicturePalette();
   }
 
   function redo() {
     if (!S.redo.length) return;
     S.undo.push(snapshot());
     restore(S.redo.pop());
+    S.lastPaint = null;
+    refreshPicturePalette();
   }
 
   function updateButtons() {
@@ -476,28 +484,39 @@ function runEditor(bitmap, { title, hotspot }) {
     const old = S.bm;
     S.bm = fnBitmap(old);
     if (hasHot) [S.hx, S.hy] = fnPoint(S.hx, S.hy, old);
+    S.lastPaint = null;
     changed();
     fit();
   }
 
   async function resizeCanvas() {
-    const r = await askCanvasSize(S.bm.w, S.bm.h);
-    if (!r || (r.w === S.bm.w && r.h === S.bm.h)) return;
+    const r = await askCanvasSize(S.bm.w, S.bm.h, S.anchor);
+    if (!r) return;
+    S.anchor = r.anchor;
+    if (r.w === S.bm.w && r.h === S.bm.h) return;
     pushUndo();
-    let dx = 0;
-    let dy = 0;
-    if (r.anchor === 'center') {
-      dx = Math.floor((r.w - S.bm.w) / 2);
-      dy = Math.floor((r.h - S.bm.h) / 2);
-    } else if (r.anchor === 'bc') {
-      dx = Math.floor((r.w - S.bm.w) / 2);
-      dy = r.h - S.bm.h;
-    }
-    S.bm = cropBitmap(S.bm, -dx, -dy, r.w, r.h);
-    S.hx += dx;
-    S.hy += dy;
+    const out = resizeBitmapCanvas(S.bm, r.w, r.h, r.anchor);
+    S.bm = out.bm;
+    S.hx += out.dx;
+    S.hy += out.dy;
+    S.lastPaint = null;
     changed();
     fit();
+    refreshPicturePalette();
+  }
+
+  async function clearPicture() {
+    if (isBlankBitmap(S.bm)) {
+      app.status('The picture is already empty');
+      return;
+    }
+    const ok = await confirmDialog('Clear the whole picture? Undo (Ctrl+Z) brings it back.', { title: 'Clear picture', okLabel: 'Clear', danger: true });
+    if (!ok) return;
+    pushUndo();
+    S.bm.data.fill(0);
+    S.lastPaint = null;
+    changed();
+    refreshPicturePalette();
   }
 
   // ---- view
@@ -520,12 +539,15 @@ function runEditor(bitmap, { title, hotspot }) {
     draw();
   }
 
+  const ZOOM_STEPS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
+  function nextZoom(dir) {
+    let i = ZOOM_STEPS.findIndex((s) => s >= S.z);
+    if (i < 0) i = ZOOM_STEPS.length - 1;
+    return dir > 0 ? ZOOM_STEPS[Math.min(ZOOM_STEPS.length - 1, ZOOM_STEPS[i] > S.z ? i : i + 1)] : ZOOM_STEPS[Math.max(0, i - 1)];
+  }
+
   function zoomBy(dir) {
-    const steps = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
-    let i = steps.findIndex((s) => s >= S.z);
-    if (i < 0) i = steps.length - 1;
-    const next = dir > 0 ? steps[Math.min(steps.length - 1, steps[i] > S.z ? i : i + 1)] : steps[Math.max(0, i - 1)];
-    zoomAt(next, canvas.width / 2, canvas.height / 2);
+    zoomAt(nextZoom(dir), canvas.width / 2, canvas.height / 2);
   }
 
   function toPixel(e) {
@@ -568,6 +590,26 @@ function runEditor(bitmap, { title, hotspot }) {
     }
     ctx.strokeStyle = 'rgba(140,150,170,0.7)';
     ctx.strokeRect(ox - 0.5, oy - 0.5, iw + 1, ih + 1);
+    if (S.mirrorX || S.mirrorY) {
+      // the mirror lines run through the middle of the picture
+      ctx.save();
+      ctx.setLineDash([6, 4]);
+      ctx.strokeStyle = 'rgba(86,168,224,0.85)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      if (S.mirrorX) {
+        const X = Math.round(ox + iw / 2) + 0.5;
+        ctx.moveTo(X, oy - 6);
+        ctx.lineTo(X, oy + ih + 6);
+      }
+      if (S.mirrorY) {
+        const Y = Math.round(oy + ih / 2) + 0.5;
+        ctx.moveTo(ox - 6, Y);
+        ctx.lineTo(ox + iw + 6, Y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
     if (hasHot) {
       const X = ox + S.hx * z;
       const Y = oy + S.hy * z;
@@ -585,7 +627,7 @@ function runEditor(bitmap, { title, hotspot }) {
       ctx.lineWidth = 1;
     }
     const p = S.hover;
-    if (p && bm.inside(p.x, p.y) && ['pencil', 'eraser', 'line', 'rect'].includes(S.tool) && !drag) {
+    if (p && bm.inside(p.x, p.y) && BRUSH_TOOLS.includes(S.tool) && !drag) {
       const o = Math.floor((S.size - 1) / 2);
       ctx.strokeStyle = '#ffffff';
       ctx.strokeRect(ox + (p.x - o) * z + 0.5, oy + (p.y - o) * z + 0.5, S.size * z - 1, S.size * z - 1);
@@ -596,6 +638,13 @@ function runEditor(bitmap, { title, hotspot }) {
   }
 
   function updateStatus(p) {
+    if (drag && SHAPES.includes(drag.kind) && drag.end) {
+      const a = drag.start;
+      const b = drag.end;
+      statusPos.textContent = `x ${b.x}, y ${b.y}`;
+      statusInfo.textContent = `${Math.abs(b.x - a.x) + 1} x ${Math.abs(b.y - a.y) + 1}`;
+      return;
+    }
     if (!p || !S.bm.inside(p.x, p.y)) {
       statusPos.textContent = `${S.bm.w} x ${S.bm.h}`;
       statusInfo.textContent = '';
@@ -672,26 +721,40 @@ function runEditor(bitmap, { title, hotspot }) {
     if (!erase) noteRecent();
     pushUndo();
     if (tool === 'fill') {
-      if (floodFill(S.bm, p.x, p.y, color)) changed();
-      else S.undo.pop();
+      // Shift-click swaps that color everywhere in the picture instead of just the touching area.
+      if (fillAt(S.bm, p.x, p.y, color, { mirror: mirror(), everywhere: e.shiftKey })) {
+        changed();
+        refreshPicturePalette();
+      } else S.undo.pop();
       updateButtons();
       return;
     }
     if (tool === 'pencil' || tool === 'eraser') {
-      stamp(S.bm, p.x, p.y, S.size, color);
-      drag = { kind: 'paint', last: p, color };
+      const plot = makePlot(S.bm, color, mirror());
+      if (e.shiftKey && S.lastPaint) drawLine(plot, S.lastPaint.x, S.lastPaint.y, p.x, p.y, S.size);
+      else stamp(plot, p.x, p.y, S.size);
+      drag = { kind: 'paint', last: p, plot };
+      S.lastPaint = p;
       changed();
-    } else if (tool === 'line' || tool === 'rect') {
-      drag = { kind: tool, start: p, base: S.bm.clone(), color };
-      shapePreview(p);
+    } else if (SHAPES.includes(tool)) {
+      drag = { kind: tool, start: p, end: p, base: S.bm.clone(), color };
+      shapePreview(p, e.shiftKey);
     }
   });
 
-  function shapePreview(p) {
+  function shapePreview(p, shift) {
+    // Shift (or the "Perfect square / circle" box for touch) keeps shapes even and lines at 45-degree steps.
+    const constrain = shift || (S.perfect && drag.kind !== 'line');
+    const end = constrain ? constrainEnd(drag.start, p, drag.kind) : p;
+    drag.end = end;
     S.bm.data.set(drag.base.data);
-    if (drag.kind === 'line') drawLine(S.bm, drag.start.x, drag.start.y, p.x, p.y, S.size, drag.color);
-    else drawRect(S.bm, drag.start.x, drag.start.y, p.x, p.y, S.size, drag.color, S.filled);
+    const plot = makePlot(S.bm, drag.color, mirror());
+    const { x: x0, y: y0 } = drag.start;
+    if (drag.kind === 'line') drawLine(plot, x0, y0, end.x, end.y, S.size);
+    else if (drag.kind === 'rect') drawRect(plot, x0, y0, end.x, end.y, S.size, S.filled);
+    else drawEllipse(plot, x0, y0, end.x, end.y, S.size, S.filled);
     changed();
+    updateStatus(end);
   }
 
   canvas.addEventListener('pointermove', (e) => {
@@ -722,12 +785,13 @@ function runEditor(bitmap, { title, hotspot }) {
       changed();
     } else if (drag.kind === 'paint') {
       if (p.x !== drag.last.x || p.y !== drag.last.y) {
-        drawLine(S.bm, drag.last.x, drag.last.y, p.x, p.y, S.size, drag.color);
+        drawLine(drag.plot, drag.last.x, drag.last.y, p.x, p.y, S.size);
         drag.last = p;
+        S.lastPaint = p;
         changed();
       }
-    } else if (drag.kind === 'line' || drag.kind === 'rect') {
-      shapePreview(p);
+    } else if (SHAPES.includes(drag.kind)) {
+      shapePreview(p, e.shiftKey);
     }
   });
 
@@ -739,6 +803,8 @@ function runEditor(bitmap, { title, hotspot }) {
       if (!fingers.size) strokeUndoLen = -1;
     }
     if (drag && drag.kind === 'picker' && drag.returnTool) setTool(drag.returnTool);
+    if (drag && (drag.kind === 'paint' || SHAPES.includes(drag.kind))) refreshPicturePalette();
+    if (drag && SHAPES.includes(drag.kind) && drag.end) S.lastPaint = drag.end;
     drag = null;
     draw();
   };
@@ -752,11 +818,7 @@ function runEditor(bitmap, { title, hotspot }) {
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     const p = toPixel(e);
-    const steps = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
-    let i = steps.findIndex((s) => s >= S.z);
-    if (i < 0) i = steps.length - 1;
-    const next = e.deltaY < 0 ? steps[Math.min(steps.length - 1, steps[i] > S.z ? i : i + 1)] : steps[Math.max(0, i - 1)];
-    zoomAt(next, p.sx, p.sy);
+    zoomAt(nextZoom(e.deltaY < 0 ? 1 : -1), p.sx, p.sy);
   }, { passive: false });
 
   const ro = new ResizeObserver(() => {
@@ -791,6 +853,7 @@ function runEditor(bitmap, { title, hotspot }) {
     const mod = e.ctrlKey || e.metaKey;
     if (mod && k === 'z' && !e.shiftKey) undo();
     else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) redo();
+    else if (mod && (e.key === "'" || e.code === 'Quote')) setGrid(!S.grid);
     else if (mod) return;
     else if (k === '+' || k === '=') zoomBy(1);
     else if (k === '-' || k === '_') zoomBy(-1);
@@ -824,8 +887,8 @@ function runEditor(bitmap, { title, hotspot }) {
   return new Promise((resolve) => {
     api = openDialog({
       title,
-      width: 940,
-      height: 640,
+      width: 960,
+      height: 660,
       resizable: true,
       className: 'pxe-dlg',
       closeOnBackdrop: false,
@@ -847,6 +910,7 @@ function runEditor(bitmap, { title, hotspot }) {
       ],
       onClose: (v) => {
         ro.disconnect();
+        clearTimeout(pictureTimer);
         document.removeEventListener('keydown', onKey, true);
         document.removeEventListener('keyup', onKeyUp, true);
         resolve(v && v.data ? v : null);
@@ -857,7 +921,10 @@ function runEditor(bitmap, { title, hotspot }) {
     ro.observe(stage);
     setTool('pencil');
     setSize(1);
+    renderPalette();
     setColor([0, 0, 0, 255]);
+    mirrorXBox.checked = false;
+    mirrorYBox.checked = false;
     sizeInfo.textContent = `Picture size: ${S.bm.w} x ${S.bm.h} pixels`;
     updateButtons();
     updateStatus(null);

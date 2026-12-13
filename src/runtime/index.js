@@ -8,5 +8,5 @@ import './movements.js';
 import './objects.js';
 import './events-builtin.js';
 import './events-extra.js';
-export { framesFor, findAnim, drawShape, drawText, drawCounter, counterText, fontString, currentFrameEntry } from './objects.js';
+export { framesFor, findAnim, drawShape, drawText, drawCounter, counterText, fontString, currentFrameEntry, activeScale } from './objects.js';
 export { bounceInstance, movementState, ARROW_KEYS } from './movements.js';

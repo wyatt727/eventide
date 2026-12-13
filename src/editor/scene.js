@@ -54,7 +54,8 @@ export function makeEditorInstance(def, fi = null) {
   const type = registry.objectTypes.get(def.type);
   if (type && type.runtime && type.runtime.create) {
     try {
-      type.runtime.create(inst, editorRt);
+      // same extra as the runtime gives placed copies (Actives read their stretch from fromFrame)
+      type.runtime.create(inst, editorRt, fi ? { w: fi.w, h: fi.h, fromFrame: fi } : {});
     } catch {
       // a broken extension type: draw a placeholder box
     }

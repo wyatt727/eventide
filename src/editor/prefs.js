@@ -21,6 +21,9 @@ export const prefs = {
   showGrid: true,
   snap: true,
   autosave: true,
+  keepAspect: false, // frame editor: resize handles keep the width:height ratio (Shift flips it while dragging)
+  pixelPalette: 'eventide', // pixel editor: which palette shows next to the color picker
+  pixelGrid: true, // pixel editor: pixel grid shown when zoomed in
 };
 
 export function loadPrefs() {

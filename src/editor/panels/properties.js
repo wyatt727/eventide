@@ -9,6 +9,7 @@ import { drawObjectIcon, makeEditorInstance, instanceBounds } from '../scene.js'
 import { registry } from '../../runtime/index.js';
 import { LETTERS, deepClone, walkEvents } from '../../runtime/util.js';
 import { renameObject, objectNameProblem, objectUsage, duplicateObject, deleteObject } from '../ops.js';
+import { setInstanceScale } from '../frame-resize.js';
 
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -431,10 +432,28 @@ function mount(body) {
     const type = app.objectType(def);
     root.appendChild(head({ kind: 'Placed object', name: def.name, def }));
     const ed = makeEditorInstance(def, fi);
-    const target = { x: fi.x, y: fi.y, w: fi.w ?? ed.w, h: fi.h ?? ed.h, layer: Math.min(fi.layer || 0, f.layers.length - 1) };
+    const stretchable = def.type === 'active';
+    const asPct = (v) => Math.round((Number(v) > 0 ? Number(v) : 1) * 1000) / 10;
+    const target = {
+      x: fi.x, y: fi.y, w: fi.w ?? ed.w, h: fi.h ?? ed.h, layer: Math.min(fi.layer || 0, f.layers.length - 1),
+      scaleXPct: asPct(fi.scaleX), scaleYPct: asPct(fi.scaleY),
+    };
     const set = (key, v) => {
       const cur = app.frame.instances.find((x) => x.id === fi.id);
-      if (!cur || same(cur[key], v)) return;
+      if (!cur) return;
+      if (key === 'scaleXPct' || key === 'scaleYPct') {
+        const n = Number(v);
+        if (!Number.isFinite(n) || n <= 0) return;
+        const axis = key === 'scaleXPct' ? 'scaleX' : 'scaleY';
+        if (Math.abs(n - asPct(cur[axis])) < 1e-9) return;
+        updateInstance(fi.id, `Resize "${def.name}"`, (it) => {
+          const sx = axis === 'scaleX' ? n / 100 : Number(it.scaleX) || 1;
+          const sy = axis === 'scaleY' ? n / 100 : Number(it.scaleY) || 1;
+          setInstanceScale(it, sx, sy);
+        }, `inst.${fi.id}.${axis}`);
+        return;
+      }
+      if (same(cur[key], v)) return;
       updateInstance(fi.id, key === 'layer' ? 'Move to layer' : key === 'w' || key === 'h' ? `Resize "${def.name}"` : `Move "${def.name}"`, (it) => {
         it[key] = v;
       }, `inst.${fi.id}.${key}`);
@@ -443,9 +462,10 @@ function mount(body) {
     const content = h('div', null,
       h('div', { class: 'props-pair' }, num('x', 'X'), num('y', 'Y')),
       type && type.sizable ? h('div', { class: 'props-pair', style: { marginTop: '8px' } }, num('w', 'Width', { min: 1 }), num('h', 'Height', { min: 1 })) : null,
+      stretchable ? h('div', { class: 'props-pair', style: { marginTop: '8px' } }, num('scaleXPct', 'Width %', { min: 1, step: 'any' }), num('scaleYPct', 'Height %', { min: 1, step: 'any' })) : null,
       h('div', { style: { height: '8px' } }),
       buildForm([{ key: 'layer', label: 'Layer', type: 'select', options: f.layers.map((l, i) => [i, l.name]) }], target, set, { compact: true }),
-      h('div', { class: 'hint', style: { marginTop: '6px' } }, type && type.sizable ? 'X and Y are the top-left corner.' : 'X and Y are the hot spot (set in the animation editor).'),
+      h('div', { class: 'hint', style: { marginTop: '6px' } }, type && type.sizable ? 'X and Y are the top-left corner.' : stretchable ? 'X and Y are the hot spot (set in the animation editor). Width % and Height % stretch this copy; drag its edges in the frame to do the same.' : 'X and Y are the hot spot (set in the animation editor).'),
       buttons(
         ['Bring to front', 'up', () => updateInstance(fi.id, 'Bring to front', (it, frame) => {
           frame.instances.splice(frame.instances.indexOf(it), 1);

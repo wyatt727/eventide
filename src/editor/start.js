@@ -5,6 +5,7 @@ import { h } from './dom.js';
 import { icon } from './icons.js';
 import { openDialog } from './ui/dialogs.js';
 import { readAutosave, openProjectFile, loadSample } from './storage.js';
+import { WHATS_NEW } from './whats-new.js';
 
 function when(ts) {
   const d = new Date(ts);
@@ -65,7 +66,7 @@ async function showStart({ autosave } = {}) {
         h('h1', null, h('span', { class: 'brand-mark' }), 'Eventide'),
         h('p', null, 'Make 2D games in your browser. Lay out frames, place objects, then describe what happens in a grid of events: conditions in rows, objects in columns.'),
         h('p', null, 'Runs on Linux, Windows and macOS. Games export as plain HTML.'),
-        h('button', { class: 'start-news', dataset: { start: 'news' }, onclick: () => { dlg.close('done'); app.call('openHelp', 'whatsnew'); } }, icon('sparkle', 14), "What's new in 1.1"),
+        h('button', { class: 'start-news', dataset: { start: 'news' }, onclick: () => { dlg.close('done'); app.call('openHelp', 'whatsnew'); } }, icon('sparkle', 14), `What's new in ${WHATS_NEW[0].version}`),
         h('div', { class: 'small' }, 'F1 opens the help at any time.')),
       h('div', { class: 'start-actions' }, ...actions)),
     buttons: [],

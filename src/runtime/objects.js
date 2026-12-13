@@ -72,6 +72,17 @@ export function currentFrameEntry(inst) {
   return { entry: list[clamp(inst.anim.frame, 0, list.length - 1)], flip };
 }
 
+const scaleNum = (v) => (Number.isFinite(Number(v)) && v !== null && v !== '' ? Math.max(0, Number(v)) : 1);
+
+/**
+ * How much an Active is stretched: [x, y]. scaleX/scaleY come from resizing it in the frame editor (stored on the
+ * placed copy); scale is the "Scale" action, which multiplies the placed size (1 = the size it was placed at).
+ */
+export function activeScale(inst) {
+  const s = scaleNum(inst.scale ?? 1);
+  return [s * scaleNum(inst.scaleX ?? 1), s * scaleNum(inst.scaleY ?? 1)];
+}
+
 function drawPlaceholder(ctx, x, y, w, h, label) {
   ctx.save();
   ctx.fillStyle = 'rgba(120,160,255,0.35)';
@@ -105,9 +116,12 @@ registry.registerObjectType({
   ],
   hasAnimations: true,
   runtime: {
-    create(inst) {
+    create(inst, rt, extra = {}) {
       const first = (inst.def.props.animations || [])[0];
       inst.anim = { name: first ? first.name : null, frame: 0, t: 0, forced: null, finished: false, flip: false };
+      const fi = extra && extra.fromFrame;
+      inst.scaleX = fi ? scaleNum(fi.scaleX ?? 1) : 1;
+      inst.scaleY = fi ? scaleNum(fi.scaleY ?? 1) : 1;
     },
     update(inst, rt, dt) {
       const a = inst.anim;
@@ -139,20 +153,23 @@ registry.registerObjectType({
       }
     },
     bounds(inst, rt) {
+      const [sx, sy] = activeScale(inst);
       const { entry, flip } = currentFrameEntry(inst);
-      if (!entry) return { left: -16, top: -16, w: 32, h: 32 };
+      if (!entry) return { left: -16 * sx, top: -16 * sy, w: 32 * sx, h: 32 * sy };
       const img = rt.project.assets.images[entry.img];
       const w = img ? img.w : 32;
       const h = img ? img.h : 32;
       const hx = entry.hx ?? Math.floor(w / 2);
       const hy = entry.hy ?? Math.floor(h / 2);
       const mask = inst.def.props.fineCollision !== false ? rt.masks.get(entry.img) || null : null;
-      return { left: flip ? -(w - hx) : -hx, top: -hy, w, h, mask, flipX: flip };
+      // The mask is looked up proportionally across the box, so a stretched box still uses the picture's mask.
+      return { left: (flip ? -(w - hx) : -hx) * sx, top: -hy * sy, w: w * sx, h: h * sy, mask, flipX: flip };
     },
     render(ctx, inst, rt) {
+      const [sx, sy] = activeScale(inst);
       const { entry, flip } = currentFrameEntry(inst);
       if (!entry) {
-        drawPlaceholder(ctx, inst.x - 16, inst.y - 16, 32, 32, inst.def.name);
+        drawPlaceholder(ctx, inst.x - 16 * sx, inst.y - 16 * sy, 32 * sx, 32 * sy, inst.def.name);
         return;
       }
       const meta = rt.project.assets.images[entry.img];
@@ -165,7 +182,7 @@ registry.registerObjectType({
       ctx.translate(Math.round(inst.x), Math.round(inst.y));
       if (inst.angle) ctx.rotate((-inst.angle * Math.PI) / 180);
       if (flip) ctx.scale(-1, 1);
-      if (inst.scale && inst.scale !== 1) ctx.scale(inst.scale, inst.scale);
+      if (sx !== 1 || sy !== 1) ctx.scale(sx, sy);
       if (img) ctx.drawImage(img, -hx, -hy);
       else drawPlaceholder(ctx, -hx, -hy, w, h, inst.def.name);
       ctx.restore();

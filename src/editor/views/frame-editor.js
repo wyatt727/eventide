@@ -7,6 +7,7 @@ import { icon } from '../icons.js';
 import { prefs, setPref, shortcutFor, displayCombo } from '../prefs.js';
 import { showMenu } from '../ui/menu.js';
 import { ALIGN_MODES, alignOffsets } from '../frame-align.js';
+import { resizeBox, unscaledBase, activeFromBox, sizableFromBox, setInstanceScale } from '../frame-resize.js';
 import { chooseDialog, isDialogOpen } from '../ui/dialogs.js';
 import { makeEditorInstance, instanceBounds, drawInstance } from '../scene.js';
 import { registry, util } from '../../runtime/index.js';
@@ -19,6 +20,7 @@ const MAX_ZOOM = 16;
 const HANDLE = 8;
 const TOUCH_UI = () => document.documentElement.classList.contains('touch');
 const MIN_PINCH_DIST = 10;
+const pct = (v) => `${Math.round(Number(v) * 1000) / 10}%`;
 const HANDLE_CURSORS = ['nwse-resize', 'ns-resize', 'nesw-resize', 'ew-resize', 'nwse-resize', 'ns-resize', 'nesw-resize', 'ew-resize'];
 
 // ---------------------------------------------------------------- shared editor-only layer visibility
@@ -180,6 +182,11 @@ function mountFrameEditor(container) {
       updateCursor();
     },
   }, icon('hand'));
+  // Keep proportions while resizing (Shift switches it for one drag).
+  const aspectBtn = h('button', {
+    class: 'icon-btn fe-aspect', 'aria-label': 'Keep proportions when resizing',
+    onclick: () => setPref('keepAspect', !prefs.keepAspect),
+  }, icon('lock'));
   const placeBtn = h('button', { class: 'btn small', title: 'Place an object from this project in the frame', onclick: () => placeChooser() }, icon('plus', 14), 'Place object');
   const infoLabel = h('span', { class: 'fe-info muted' });
   const coordsLabel = h('span', { class: 'fe-coords mono muted', title: 'Mouse position in the frame' });
@@ -192,6 +199,8 @@ function mountFrameEditor(container) {
     handBtn,
     h('span', { class: 'sep' }),
     gridBtn, snapBtn, h('span', { class: 'label' }, 'Grid'), gridSize,
+    h('span', { class: 'sep' }),
+    aspectBtn,
     h('span', { class: 'sep' }),
     h('span', { class: 'label' }, 'Layer'), layerSelect, soloBtn,
     h('span', { class: 'sep' }),
@@ -318,39 +327,52 @@ function mountFrameEditor(container) {
 
   const hitTest = (pt) => instancesAt(pt)[0] || null;
 
-  /** The single selected sizable instance (the one that gets resize handles), or null. */
+  /** Sizable types change their width and height; Actives stretch their picture (scaleX, scaleY). */
+  const canResize = (def, t) => !!def && ((t && t.sizable) || def.type === 'active');
+
+  /** The single selected resizable instance (the one that gets resize handles), or null. */
   function resizable() {
     const ids = selectedIds();
     if (ids.length !== 1) return null;
     const f = app.frame;
     const fi = f && f.instances.find((i) => i.id === ids[0]);
     if (!fi) return null;
-    const t = typeOf(defOf(fi));
-    if (!t || !t.sizable || !layerSelectable(f, clamp(fi.layer || 0, 0, f.layers.length - 1))) return null;
+    const def = defOf(fi);
+    if (!canResize(def, typeOf(def)) || !layerSelectable(f, clamp(fi.layer || 0, 0, f.layers.length - 1))) return null;
     return fi;
   }
 
-  function handleRects(fi) {
+  /** Screen box and handles (nw, n, ne, e, se, s, sw, w by index). A small box only gets its four corners. */
+  function handleList(fi) {
     const b = boundsOf(fi);
     const a = toScreen(b.x1, b.y1);
     const c = toScreen(b.x2, b.y2);
     const mx = (a.x + c.x) / 2;
     const my = (a.y + c.y) / 2;
-    // nw, n, ne, e, se, s, sw, w
-    return [[a.x, a.y], [mx, a.y], [c.x, a.y], [c.x, my], [c.x, c.y], [mx, c.y], [a.x, c.y], [a.x, my]];
+    const all = [[a.x, a.y], [mx, a.y], [c.x, a.y], [c.x, my], [c.x, c.y], [mx, c.y], [a.x, c.y], [a.x, my]];
+    const small = Math.min(c.x - a.x, c.y - a.y) < (TOUCH_UI() ? 40 : 24);
+    const handles = all.map(([x, y], index) => ({ x, y, index })).filter((hd) => !small || hd.index % 2 === 0);
+    return { box: { x1: a.x, y1: a.y, x2: c.x, y2: c.y }, handles };
   }
 
   function handleAt(sx, sy, finger = false) {
     const fi = resizable();
     if (!fi) return null;
-    const hs = handleRects(fi);
+    const { box, handles } = handleList(fi);
     // A fingertip covers far more than a mouse pointer: grab handles from further away, nearest first.
     const reach = finger ? 18 : HANDLE / 2 + 2;
+    // Pressing well inside the object moves it, so a small object is not all handles: inside the box only a band
+    // along its border (a quarter of its size at most) grabs a handle. Outside the box the full reach applies.
+    if (sx > box.x1 && sx < box.x2 && sy > box.y1 && sy < box.y2) {
+      const depth = Math.min(sx - box.x1, box.x2 - sx, sy - box.y1, box.y2 - sy);
+      const band = Math.min(reach, Math.max(3, Math.min(box.x2 - box.x1, box.y2 - box.y1) / 4));
+      if (depth > band) return null;
+    }
     let best = null;
-    for (let i = 0; i < hs.length; i++) {
-      const dx = Math.abs(sx - hs[i][0]);
-      const dy = Math.abs(sy - hs[i][1]);
-      if (dx <= reach && dy <= reach && (!best || dx + dy < best.d)) best = { fi, index: i, d: dx + dy };
+    for (const hd of handles) {
+      const dx = Math.abs(sx - hd.x);
+      const dy = Math.abs(sy - hd.y);
+      if (dx <= reach && dy <= reach && (!best || dx + dy < best.d)) best = { fi, index: hd.index, d: dx + dy };
     }
     return best ? { fi: best.fi, index: best.index } : null;
   }
@@ -508,7 +530,16 @@ function mountFrameEditor(container) {
       if (rfi) {
         ctx.fillStyle = '#ffffff';
         const hsz = TOUCH_UI() ? 12 : HANDLE;
-        for (const [x, y] of handleRects(rfi)) {
+        // round handles while proportions are kept, square ones for freeform
+        const round = !!prefs.keepAspect;
+        for (const { x, y } of handleList(rfi).handles) {
+          if (round) {
+            ctx.beginPath();
+            ctx.arc(Math.round(x), Math.round(y), hsz / 2, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.stroke();
+            continue;
+          }
           ctx.fillRect(Math.round(x - hsz / 2), Math.round(y - hsz / 2), hsz, hsz);
           ctx.strokeRect(Math.round(x - hsz / 2) + 0.5, Math.round(y - hsz / 2) + 0.5, hsz - 1, hsz - 1);
         }
@@ -541,6 +572,12 @@ function mountFrameEditor(container) {
     snapBtn.classList.toggle('on', !!prefs.snap);
     gridBtn.title = `Show grid${shortcutFor('toggleGrid') ? ` (${displayCombo(shortcutFor('toggleGrid'))})` : ''}`;
     snapBtn.title = `Snap to grid${shortcutFor('toggleSnap') ? ` (${displayCombo(shortcutFor('toggleSnap'))})` : ''} - hold Alt while dragging to place freely`;
+    aspectBtn.classList.toggle('on', !!prefs.keepAspect);
+    aspectBtn.setAttribute('aria-pressed', prefs.keepAspect ? 'true' : 'false');
+    aspectBtn.replaceChildren(icon(prefs.keepAspect ? 'lock' : 'unlock'));
+    aspectBtn.title = prefs.keepAspect
+      ? 'Resizing keeps the proportions (click for freeform). Shift switches it while you drag.'
+      : 'Resizing is freeform (click to keep the proportions). Shift switches it while you drag.';
     if (document.activeElement !== gridSize) gridSize.value = prefs.gridSize;
     clear(layerSelect);
     if (f) {
@@ -563,7 +600,8 @@ function mountFrameEditor(container) {
     if (ids.length === 1) {
       const fi = f.instances.find((i) => i.id === ids[0]);
       const def = fi && defOf(fi);
-      infoLabel.textContent = fi && def ? `${def.name}  ${Math.round(fi.x)}, ${Math.round(fi.y)}${fi.w ? `  ${fi.w}x${fi.h}` : ''}` : '';
+      const stretch = fi && (fi.scaleX !== undefined || fi.scaleY !== undefined) ? `  ${pct(fi.scaleX ?? 1)} x ${pct(fi.scaleY ?? 1)}` : '';
+      infoLabel.textContent = fi && def ? `${def.name}  ${Math.round(fi.x)}, ${Math.round(fi.y)}${fi.w ? `  ${fi.w}x${fi.h}` : ''}${stretch}` : '';
     } else infoLabel.textContent = `${ids.length} selected`;
   }
 
@@ -861,63 +899,83 @@ function mountFrameEditor(container) {
   }
 
   function beginResize(e, { fi, index }) {
-    const inst = makeEditorInstance(defOf(fi), fi);
-    const o = { x: fi.x, y: fi.y, w: fi.w ?? inst.w ?? 64, h: fi.h ?? inst.h ?? 64 };
-    const b0 = boundsOf(fi); // sizable types: bounds start at x, y
-    const offX = b0.x1 - fi.x;
-    const offY = b0.y1 - fi.y;
-    const left0 = b0.x1;
-    const top0 = b0.y1;
-    const right0 = left0 + o.w;
-    const bottom0 = top0 + o.h;
-    const movesLeft = [0, 6, 7].includes(index);
-    const movesRight = [2, 3, 4].includes(index);
-    const movesTop = [0, 1, 2].includes(index);
-    const movesBottom = [4, 5, 6].includes(index);
+    const def = defOf(fi);
+    const t = typeOf(def);
+    const stretch = !(t && t.sizable); // Actives: stretch the picture instead of changing w/h
+    const b0 = boundsOf(fi);
+    const box0 = { x1: b0.x1, y1: b0.y1, x2: b0.x2, y2: b0.y2 };
+    const off = { x: b0.x1 - fi.x, y: b0.y1 - fi.y }; // sizable types: bounds start at x, y
+    const base = stretch ? unscaledBase(b0, fi) : null;
+    const KEYS = ['x', 'y', 'w', 'h', 'scaleX', 'scaleY'];
+    const orig = Object.fromEntries(KEYS.map((k) => [k, fi[k]]));
     const sx0 = e.clientX;
     const sy0 = e.clientY;
     let result = null;
-    const apply = (r) => {
-      const cur = app.frame.instances.find((i) => i.id === fi.id);
-      if (!cur) return;
+    const write = (cur, r) => {
       cur.x = r.x;
       cur.y = r.y;
-      cur.w = r.w;
-      cur.h = r.h;
+      if (stretch) setInstanceScale(cur, r.scaleX, r.scaleY);
+      else {
+        cur.w = r.w;
+        cur.h = r.h;
+      }
     };
+    const live = () => app.frame.instances.find((i) => i.id === fi.id);
+    const restore = () => {
+      const cur = live();
+      if (!cur) return;
+      for (const k of KEYS) {
+        if (orig[k] === undefined) delete cur[k];
+        else cur[k] = orig[k];
+      }
+    };
+    const changed = (r) => (stretch
+      ? r.x !== orig.x || r.y !== orig.y || r.scaleX !== (orig.scaleX ?? 1) || r.scaleY !== (orig.scaleY ?? 1)
+      : r.x !== orig.x || r.y !== orig.y || r.w !== (orig.w ?? b0.x2 - b0.x1) || r.h !== (orig.h ?? b0.y2 - b0.y1));
     startDrag(e, {
       cursor: HANDLE_CURSORS[index],
       move(ev) {
         const dx = (ev.clientX - sx0) / zoom;
         const dy = (ev.clientY - sy0) / zoom;
         const snap = prefs.snap && !ev.altKey;
-        let l = left0;
-        let t = top0;
-        let r = right0;
-        let btm = bottom0;
-        if (movesLeft) l = Math.min(snapValue(left0 + dx, snap), right0 - 1);
-        if (movesRight) r = Math.max(snapValue(right0 + dx, snap), left0 + 1);
-        if (movesTop) t = Math.min(snapValue(top0 + dy, snap), bottom0 - 1);
-        if (movesBottom) btm = Math.max(snapValue(bottom0 + dy, snap), top0 + 1);
-        result = { x: Math.round(l - offX), y: Math.round(t - offY), w: Math.max(1, Math.round(r - l)), h: Math.max(1, Math.round(btm - t)) };
-        apply(result);
-        coordsLabel.textContent = `${result.w}x${result.h}`;
+        // Shift flips the "keep proportions" toggle for this drag.
+        const keepAspect = !!prefs.keepAspect !== !!ev.shiftKey;
+        const box = resizeBox(box0, index, dx, dy, { keepAspect, snap: (v) => snapValue(v, snap) });
+        result = stretch
+          ? activeFromBox(box, base, keepAspect ? { ratio: { sx: Number(orig.scaleX) || 1, sy: Number(orig.scaleY) || 1 } } : {})
+          : sizableFromBox(box, off);
+        const cur = live();
+        if (cur) write(cur, result);
+        coordsLabel.textContent = stretch
+          ? `${Math.round(box.x2 - box.x1)}x${Math.round(box.y2 - box.y1)} (${pct(result.scaleX)})`
+          : `${result.w}x${result.h}`;
         redraw();
       },
       up() {
-        apply(o);
-        if (result && (result.x !== o.x || result.y !== o.y || result.w !== o.w || result.h !== o.h)) {
+        restore();
+        if (result && changed(result)) {
           const r = result;
-          mutateFrame('Resize', (fr) => {
+          mutateFrame(stretch ? `Resize "${def.name}"` : 'Resize', (fr) => {
             const cur = fr.instances.find((i) => i.id === fi.id);
-            if (cur) Object.assign(cur, r);
+            if (cur) write(cur, r);
           });
         }
       },
       cancel() {
-        apply(o);
+        restore();
       },
     });
+  }
+
+  /** Put stretched Actives in the selection back to their picture size (they stay on their hot spot). */
+  function resetSize() {
+    const ids = new Set(selectedIds());
+    const list = app.frame.instances.filter((fi) => ids.has(fi.id) && (fi.scaleX !== undefined || fi.scaleY !== undefined));
+    if (!list.length) return false;
+    mutateFrame(`Reset size of ${list.length} object${list.length === 1 ? '' : 's'}`, (f) => {
+      for (const fi of f.instances) if (ids.has(fi.id)) setInstanceScale(fi, 1, 1);
+    });
+    return true;
   }
 
   function beginMarquee(e, p0, additive) {
@@ -1189,6 +1247,11 @@ function mountFrameEditor(container) {
           submenu: () => f.layers.map((l, li) => ({ label: `${li}: ${l.name}`, checked: (hit.layer || 0) === li, run: () => moveToLayer(li) })).reverse(),
         },
         { label: 'Align', icon: 'target', submenu: alignMenu },
+        def.type === 'active' && {
+          label: 'Reset size (100%)',
+          disabled: !f.instances.some((i) => selectedIds().includes(i.id) && (i.scaleX !== undefined || i.scaleY !== undefined)),
+          run: resetSize,
+        },
         '-',
         { label: `Select all "${def.name}"`, run: () => select(f.instances.filter((i) => i.objectId === def.id && layerSelectable(f, clamp(i.layer || 0, 0, f.layers.length - 1))).map((i) => i.id)) },
       ];
@@ -1362,6 +1425,13 @@ function mountFrameEditor(container) {
     instancesAt: (x, y) => instancesAt({ x, y }, { selectableOnly: false }).map((fi) => fi.id),
     place: (defId, x, y) => placeObject(defId, x === undefined ? null : { x, y }),
     fit,
+    /** Resize handles of the selected object in page (client) coordinates: [{ x, y, index }] (index 0 nw ... 7 w). */
+    handles: () => {
+      const fi = resizable();
+      if (!fi) return [];
+      const r = canvas.getBoundingClientRect();
+      return handleList(fi).handles.map((hd) => ({ x: r.left + hd.x, y: r.top + hd.y, index: hd.index }));
+    },
   };
 
   loadView();

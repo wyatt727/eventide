@@ -341,6 +341,30 @@ async function main() {
       await page.evaluate(() => window.Eventide.app.undo());
     } else check(`[${P}] one finger resizes an object from its corner handle`, false, 'no sizable object fully on screen');
 
+    // stretch: an Active's corner handle (1.2), with the keep-proportions button big enough for a finger
+    const st = await page.evaluate(() => {
+      const { app } = window.Eventide;
+      const fe = window.__eventideFrameEditor;
+      const c = document.querySelector('.view-frame canvas').getBoundingClientRect();
+      for (const inst of app.frame.instances) {
+        if (app.project.objects[inst.objectId].type !== 'active') continue;
+        app.select({ kind: 'instances', instances: [inst.id], layer: inst.layer || 0 });
+        const se = fe.handles().find((h) => h.index === 4);
+        if (se && se.x > c.left + 10 && se.x < c.right - 70 && se.y > c.top + 10 && se.y < c.bottom - 60) return { id: inst.id, se, z: fe.zoom() };
+      }
+      app.select(null);
+      return null;
+    });
+    if (st) {
+      await sleep(100);
+      await t.drag({ x: st.se.x + 4, y: st.se.y + 4 }, { x: st.se.x + 44, y: st.se.y + 34 }, 10);
+      const sc = await page.evaluate((id) => { const i = window.Eventide.app.frame.instances.find((x) => x.id === id); return { sx: i.scaleX, sy: i.scaleY }; }, st.id);
+      check(`[${P}] one finger stretches an Active from its corner handle`, sc.sx > 1.05 && sc.sy > 1.05, `scale ${sc.sx} x ${sc.sy}`);
+      await page.evaluate(() => window.Eventide.app.undo());
+    } else check(`[${P}] one finger stretches an Active from its corner handle`, false, 'no Active with its corner on screen');
+    const ab = await page.evaluate(() => rectOf('.fe-aspect'));
+    check(`[${P}] the keep-proportions button is on screen and big enough to tap`, inView(ab) && ab.w >= 39.5 && ab.h >= 39.5, ab ? `${Math.round(ab.w)}x${Math.round(ab.h)}` : 'missing');
+
     // event grid: tap cells
     await page.evaluate(() => window.Eventide.app.setView('events'));
     await page.waitForSelector('.view-events [data-ready="1"], .view-events[data-ready="1"]', { timeout: 5000 }).catch(() => {});
@@ -413,6 +437,9 @@ async function main() {
       for (const k of ['pointerdown', 'pointerup', 'pointercancel', 'click', 'contextmenu', 'touchstart', 'touchend']) document.addEventListener(k, (e) => window.__tapLog.push(`${k}:${e.target.className}:${Math.round(performance.now())}:${e.isTrusted}`), true);
     });
     await t.drag({ x: pxe.canvas.cx - 30, y: pxe.canvas.cy }, { x: pxe.canvas.cx + 30, y: pxe.canvas.cy + 10 }, 10);
+    // A real finger takes a moment to reach Save. Tapping ~70 ms after the stroke sometimes made emulated Chrome
+    // drop the click (seen before the 1.2 changes too), so give it a human-sized pause.
+    await sleep(400);
     await t.tap(pxe.save.cx, pxe.save.cy);
     await page.waitForFunction(() => !document.querySelector('.pxe-dlg'), null, { timeout: 4000 }).catch(() => {});
     const leftOpen = await page.evaluate(() => [...document.querySelectorAll('.dlg .dlg-title')].map((e) => e.textContent));
@@ -443,6 +470,49 @@ async function main() {
       return { id, n };
     });
     check(`[${P}] a finger stroke paints pixels in the pixel editor`, painted.n > 3, `${painted.n} painted pixels`);
+
+    // pixel editor 1.2 controls: oval tool, palette picker, canvas size anchors, all tappable
+    await page.evaluate(() => { window.Eventide.app.call('newImage', { w: 16, h: 16, name: 'Finger oval' }); });
+    await page.waitForSelector('.pxe-dlg canvas', { timeout: 5000 });
+    await sleep(200);
+    const pt12 = await page.evaluate(smallTargets, '.pxe-dlg .pxe-tools');
+    const palSel = await page.evaluate(() => rectOf('.pxe-dlg .pxe-pal-select'));
+    const palOk = !!palSel && palSel.visible && palSel.h >= 39.5;
+    check(`[${P}] pixel editor tools and the palette picker are big enough to tap`, pt12.total > 8 && pt12.small.length === 0 && palOk, `${pt12.total} tools, palette picker ${palSel ? Math.round(palSel.h) : 'missing'}px tall${pt12.small.length ? `; small: ${pt12.small.slice(0, 6).join(', ')}` : ''}`);
+    const ovalBtn = await page.evaluate(() => { const b = document.querySelector('.pxe-dlg [data-tool="ellipse"]'); if (b) b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return b ? rectOf(b) : null; });
+    if (ovalBtn) {
+      await t.tap(ovalBtn.cx, ovalBtn.cy);
+      await sleep(100);
+    }
+    const ovalOn = await page.evaluate(() => { const b = document.querySelector('.pxe-dlg [data-tool="ellipse"]'); return !!b && (b.classList.contains('on') || b.getAttribute('aria-pressed') === 'true'); });
+    check(`[${P}] tapping the circle/oval tool picks it`, ovalOn, ovalBtn ? '' : 'no oval button');
+    const sizeBtn = await page.evaluate(() => { const b = document.querySelector('.pxe-dlg .pxe-canvas-size'); if (b) b.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return b ? rectOf(b) : null; });
+    if (sizeBtn) {
+      await t.tap(sizeBtn.cx, sizeBtn.cy);
+      await page.waitForSelector('.pxe-size-dlg .pxe-anchor-cell', { timeout: 3000 }).catch(() => {});
+      await sleep(150);
+      const an = await page.evaluate(() => ({ cells: [...document.querySelectorAll('.pxe-size-dlg .pxe-anchor-cell')].map((c) => rectOf(c)), dlg: rectOf('.pxe-size-dlg') }));
+      const okCells = an.cells.length === 9 && an.cells.every((r) => inView(r) && r.w >= 39.5 && r.h >= 39.5);
+      check(`[${P}] canvas size anchors are on screen and big enough to tap`, okCells, an.cells.length ? `${an.cells.length} cells, ${Math.round(an.cells[0].w)}x${Math.round(an.cells[0].h)}` : 'dialog did not open');
+      if (an.cells.length === 9) {
+        await t.tap(an.cells[0].cx, an.cells[0].cy);
+        await sleep(80);
+        const picked = await page.evaluate(() => (document.querySelector('.pxe-size-dlg .pxe-anchor-cell.on') || {}).dataset?.anchor);
+        check(`[${P}] tapping an anchor picks it`, picked === 'tl', `picked ${picked}`);
+      }
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => !document.querySelector('.pxe-size-dlg'), null, { timeout: 2000 }).catch(() => {});
+    } else check(`[${P}] canvas size anchors are on screen and big enough to tap`, false, 'no canvas size button');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => !document.querySelector('.pxe-dlg'), null, { timeout: 2000 }).catch(() => {});
+    if (await page.evaluate(() => !!document.querySelector('.pxe-dlg'))) {
+      const x = await page.evaluate(() => rectOf('.pxe-dlg .dlg-x'));
+      await t.tap(x.cx, x.cy);
+      await sleep(200);
+      const disc = await page.evaluate(() => [...document.querySelectorAll('.dlg .btn')].map((b) => rectOf(b) && { t: b.textContent, r: rectOf(b) }).find((b) => /discard|don.t save|close/i.test(b.t)));
+      if (disc) await t.tap(disc.r.cx, disc.r.cy);
+      await sleep(200);
+    }
 
     // preview: full screen with on-screen controls
     await page.evaluate(() => window.Eventide.app.setView('frame'));

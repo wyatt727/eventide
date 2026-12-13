@@ -2,6 +2,21 @@
 // (tests/whatsnew.test.mjs checks that the two agree).
 export const WHATS_NEW = [
   {
+    version: '1.2',
+    items: [
+      'Resize objects in the frame editor: drag the edges or corners of a selected object. Actives stretch their picture (the game uses the new size for drawing and collisions); backdrops, text and counters change their width and height.',
+      'Keep proportions: the lock button on the frame editor toolbar switches between resizing in proportion and freeform. Holding Shift while you drag does the opposite of the button.',
+      'Reset size: right-click a stretched Active and pick "Reset size (100%)". Width % and Height % in the Properties panel set an exact stretch. The Scale action now multiplies the size you placed.',
+      'Pixel editor canvas size: add or cut space around a picture without stretching the art. Pick where the picture stays on a 3 by 3 grid; the window says what will be added or cut off.',
+      'Palettes in the pixel editor: PICO-8, DawnBringer 16 and 32, NES and Game Boy next to the color picker, plus "My palette" (add and remove colors; it is saved with the project) and "Colors in this picture".',
+      'Circle and oval tool (O) in the pixel editor, outlined or filled. Hold Shift, or tick "Perfect square / circle", for a perfect circle or square. Shift also keeps lines straight or at 45 degrees.',
+      'Clear picture now asks first, and Undo brings the picture back.',
+      'Mirror drawing: "Mirror left-right" and "Mirror up-down" copy everything you draw onto the other side, with a guide line on the canvas.',
+      'More pixel editor shortcuts: Shift-click with the pencil draws a straight line from the last point, Shift-click with the fill swaps that color everywhere, and Ctrl+\' turns the pixel grid on and off. Tool tips list the keys.',
+      'Fixes: objects scaled by the Scale action now collide at their drawn size, and an object scaled to nothing no longer collides.',
+    ],
+  },
+  {
     version: '1.1',
     items: [
       'Flags: every object copy has 32 on/off flags. Turn them on, off or toggle them, test them with "Is a flag on?", and read them with Flag("Object", n).',

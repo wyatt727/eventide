@@ -334,6 +334,8 @@ export class Runtime {
   /** Box test first, then pixel masks when both sides have one. */
   boundsOverlap(a, b) {
     if (!Runtime.boxesOverlap(a, b)) return false;
+    // an object scaled down to nothing has no area left to touch anything
+    if (a.x2 <= a.x1 || a.y2 <= a.y1 || b.x2 <= b.x1 || b.y2 <= b.y1) return false;
     if (!a.mask && !b.mask) return true;
     const x1 = Math.max(a.x1, b.x1);
     const y1 = Math.max(a.y1, b.y1);
