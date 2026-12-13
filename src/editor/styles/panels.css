@@ -99,3 +99,46 @@
 .props-field { display: flex; flex-direction: column; gap: 4px; }
 .props-field + .props-field { margin-top: 8px; }
 .props .mv-desc { color: var(--muted); font-size: 12px; margin: 6px 0 8px; line-height: 1.4; }
+
+/* Object groups: chips in the Properties panel and the Object groups window */
+.og-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.og-chip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 2px 2px 4px; border: 1px solid var(--line, rgba(127, 127, 127, 0.35)); border-radius: 999px; font-size: 12px; max-width: 100%; }
+.og-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.og-chip-x { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border: 0; border-radius: 50%; background: transparent; color: inherit; cursor: pointer; padding: 0; }
+.og-chip-x:hover, .og-chip-x:focus-visible { background: rgba(127, 127, 127, 0.25); }
+.og-manage p { margin: 0 0 10px; }
+.og-row { padding: 8px 0; border-top: 1px solid var(--line, rgba(127, 127, 127, 0.25)); }
+.og-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.og-line .og-name { flex: 1 1 140px; min-width: 100px; }
+.og-line .og-icon { width: 46px; text-align: center; }
+.og-line .og-color { width: 34px; height: 28px; padding: 0; border: 0; background: transparent; cursor: pointer; }
+.og-summary { margin-top: 4px; }
+.og-members { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 2px 10px; margin-top: 6px; }
+.og-member { display: flex; align-items: center; gap: 6px; padding: 2px 0; cursor: pointer; }
+
+/* Gamepad tester (Help > Gamepad tester...) */
+.gp-tester > p { margin: 10px 0 0; line-height: 1.45; }
+.gp-hint { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 18px; border: 1px dashed var(--line, rgba(127, 127, 127, 0.4)); border-radius: 8px; font-weight: 600; }
+.gp-hint[hidden] { display: none; }
+.gp-list { display: flex; flex-direction: column; gap: 10px; }
+.gp-card { border: 1px solid var(--line, rgba(127, 127, 127, 0.35)); border-radius: 8px; padding: 10px; }
+.gp-card-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.gp-card-head .btn { margin-left: auto; }
+.gp-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 260px; }
+.gp-warn { color: var(--bad, #d55); }
+.gp-sticks { display: flex; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; }
+.gp-stick-box { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+.gp-stick { position: relative; width: 64px; height: 64px; border-radius: 50%; border: 2px solid var(--line, rgba(127, 127, 127, 0.45)); }
+.gp-stick-dead { position: absolute; left: 50%; top: 50%; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: rgba(127, 127, 127, 0.18); }
+.gp-stick-dot { position: absolute; left: 50%; top: 50%; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: var(--accent, #4a8); }
+.gp-num { font-family: var(--mono, monospace); font-size: 11px; color: var(--muted); white-space: pre; }
+.gp-triggers { display: grid; grid-template-columns: auto 120px auto; align-items: center; gap: 6px 8px; align-self: center; }
+.gp-bar { height: 10px; border-radius: 5px; background: rgba(127, 127, 127, 0.18); overflow: hidden; }
+.gp-bar-fill { height: 100%; width: 0; background: var(--accent, #4a8); }
+.gp-buttons { display: grid; grid-template-columns: repeat(auto-fill, minmax(70px, 1fr)); gap: 4px; }
+.gp-btn { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 4px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(127, 127, 127, 0.35)); font-size: 12px; overflow: hidden; }
+.gp-btn-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: var(--accent, #4a8); opacity: 0.35; pointer-events: none; }
+.gp-btn.down { border-color: var(--accent, #4a8); font-weight: 700; }
+.gp-btn-name, .gp-btn-num { position: relative; }
+.gp-btn-num { color: var(--muted); font-size: 10px; }
+.gp-axes { margin-top: 6px; }

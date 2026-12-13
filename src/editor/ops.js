@@ -5,6 +5,7 @@ import { app } from './app.js';
 import { promptDialog, confirmDialog } from './ui/dialogs.js';
 import { registry, newObjectDef } from '../runtime/index.js';
 import { uid, deepClone, walkEvents } from '../runtime/util.js';
+import { objectGroupList, removeRefsFromEvents } from './object-groups.js';
 
 // ---------------------------------------------------------------- pure helpers (no DOM; tested in Node)
 
@@ -57,37 +58,12 @@ export function objectUsage(defId, project = app.project) {
 export function removeObjectFromProject(project, defId) {
   delete project.objects[defId];
   let instances = 0;
-  let lines = 0;
   for (const f of project.frames) {
     const before = f.instances.length;
     f.instances = f.instances.filter((i) => i.objectId !== defId);
     instances += before - f.instances.length;
-    if (Array.isArray(f.extraObjects)) f.extraObjects = f.extraObjects.filter((id) => id !== defId);
-    walkEvents(f.events, (item) => {
-      if (item.type !== 'event') return;
-      const keep = (kind) => (line) => {
-        if (line.objectId === defId) {
-          lines++;
-          return false;
-        }
-        const def = lineDef(kind, line);
-        for (const [k, v] of Object.entries(line.params || {})) {
-          if (v !== defId) continue;
-          const pd = def && (def.params || []).find((p) => p.key === k);
-          if (pd && pd.type === 'objectOptional') {
-            line.params[k] = '';
-            continue;
-          }
-          lines++;
-          return false;
-        }
-        return true;
-      };
-      item.conditions = (item.conditions || []).filter(keep('condition'));
-      item.actions = (item.actions || []).filter(keep('action'));
-    });
   }
-  return { instances, lines };
+  return { instances, lines: removeRefsFromEvents(project, defId) };
 }
 
 const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -128,6 +104,7 @@ export function objectNameProblem(project, name, exceptId = null) {
   if (n.includes('"')) return 'Names can\'t contain double quotes.';
   const low = n.toLowerCase();
   if (Object.values(project.objects).some((o) => o.id !== exceptId && o.name.toLowerCase() === low)) return 'Another object already has that name.';
+  if (objectGroupList(project).some((g) => String(g.name).toLowerCase() === low)) return 'An object group already has that name.';
   return null;
 }
 

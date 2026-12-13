@@ -10,7 +10,8 @@ import * as ops from '../events/ops.js';
 import { placeholderPicture } from '../ops.js';
 import { safeFileName } from '../storage.js';
 import {
-  captureTemplate, renameRoles, planInsert, applyTemplate, incompatibleLines, roleUsage, templateStats, roleRef, TEMPLATE_EXT,
+  captureTemplate, renameRoles, planInsert, applyTemplate, incompatibleLines, roleUsage, templateStats, roleRef, objectGroupRef,
+  objectGroupRoleUsage, TEMPLATE_EXT,
 } from './core.js';
 import { templateLibrary } from './library.js';
 
@@ -31,7 +32,8 @@ function statsText(t) {
   if (s.groups > 1) parts.push(plural(s.groups - 1, 'inner group'));
   if (s.comments) parts.push(plural(s.comments, 'comment'));
   const roles = t.roles.map((r) => r.name).join(', ');
-  return `${parts.join(', ')}${roles ? ` · objects: ${roles}` : ''}`;
+  const ogs = (t.objectGroups || []).map((g) => g.name).join(', ');
+  return `${parts.join(', ')}${roles ? ` · objects: ${roles}` : ''}${ogs ? ` · object groups: ${ogs}` : ''}`;
 }
 
 /** A stand-in project whose objects are the template's roles, so rows can be described in plain words. */
@@ -47,8 +49,16 @@ function previewProject(t) {
   const sounds = {};
   for (const s of t.sounds) sounds[`@sound:${s.key}`] = { id: `@sound:${s.key}`, name: s.name };
   const groups = t.groupRefs.map((g) => ({ type: 'group', id: `@group:${g.key}`, name: g.name, events: [] }));
+  const objectGroups = (t.objectGroups || []).map((g) => ({ id: objectGroupRef(g.key), name: g.name, color: g.color }));
+  for (const g of t.objectGroups || []) {
+    for (const rk of g.members) {
+      const o = objects[roleRef(rk)];
+      if (o) o.groups = [...(o.groups || []), objectGroupRef(g.key)];
+    }
+  }
   return {
     objects,
+    objectGroups,
     frames: [...t.frames.map((f) => ({ id: `@frame:${f.key}`, name: f.name, events: [] })), { id: '@groups', name: '', events: [...groups, ...t.events] }],
     assets: { images: {}, sounds },
     globals: t.globals,
@@ -81,6 +91,7 @@ function extrasList(t) {
   for (const f of t.frames) items.push(`Frame "${f.name}"`);
   for (const s of t.sounds) items.push(`Sound "${s.name}"${s.kind === 'synth' ? '' : ' (recorded sounds are matched by name only)'}`);
   for (const g of t.groupRefs) items.push(`Group "${g.name}" (outside the template; matched by name)`);
+  for (const g of t.objectGroups || []) items.push(`Object group "${g.name}" (a role: when inserting you pick a group or make one)`);
   return items;
 }
 
@@ -262,6 +273,37 @@ function mappingDialog(tpl) {
       info);
   });
 
+  const projectGroups = (Array.isArray(p.objectGroups) ? p.objectGroups : []).slice().sort((a, b) => a.name.localeCompare(b.name));
+  const ogRows = (tpl.objectGroups || []).map((og) => {
+    const choice = plan.objectGroups[og.key];
+    const select = h('select', { class: 'input', dataset: { objectGroup: og.key }, 'aria-label': `Object group for ${og.name}` },
+      h('option', { value: NEW }, 'New object group (made for you)'),
+      projectGroups.length ? h('optgroup', { label: 'Object groups in this project' }, projectGroups.map((g) => h('option', { value: g.id }, g.name))) : null);
+    const nameIn = h('input', { class: 'input', type: 'text', value: choice.create ? choice.name : og.name, spellcheck: false, dataset: { objectGroupName: og.key }, 'aria-label': `Name for the new object group ${og.name}` });
+    const info = h('div', { class: 'hint tpl-role-info' });
+    select.value = choice.create ? NEW : choice.groupId;
+    const memberNames = og.members.map((k) => (tpl.roles.find((r) => r.key === k) || {}).name).filter(Boolean);
+    const refresh = () => {
+      const isNew = select.value === NEW;
+      nameIn.classList.toggle('hidden', !isNew);
+      plan.objectGroups[og.key] = isNew ? { create: true, name: nameIn.value.replace(/"/g, '').trim() || og.name } : { groupId: select.value };
+      clear(info);
+      if (isNew) info.appendChild(h('div', null, memberNames.length ? `The objects for ${memberNames.join(', ')} will be put in it.` : 'It starts empty: add objects to it in Properties afterwards.'));
+      else {
+        const g = projectGroups.find((x) => x.id === select.value);
+        const n = Object.values(p.objects).filter((o) => Array.isArray(o.groups) && o.groups.includes(select.value)).length;
+        info.appendChild(h('div', null, `"${g ? g.name : '?'}" has ${plural(n, 'object')} in it.${memberNames.length ? ` New objects for ${memberNames.join(', ')} join it too.` : ''}`));
+      }
+    };
+    select.addEventListener('change', refresh);
+    nameIn.addEventListener('input', refresh);
+    refresh();
+    return h('div', { class: 'tpl-role' },
+      h('div', { class: 'tpl-role-head' }, h('b', null, `Group: ${og.name}`), h('span', { class: 'hint' }, `object group · ${plural(objectGroupRoleUsage(tpl, og.key), 'line')}`)),
+      h('div', { class: 'tpl-role-pick' }, select, nameIn),
+      info);
+  });
+
   const pickRow = (label, value, options, onChange, data) => {
     const sel = h('select', { class: 'input', dataset: data }, options.map(([v, t]) => h('option', { value: v }, t)));
     sel.value = value;
@@ -287,6 +329,7 @@ function mappingDialog(tpl) {
   const content = h('div', { class: 'form tpl-form' },
     tpl.description ? h('p', { class: 'dlg-msg tpl-desc' }, tpl.description) : null,
     roleRows.length ? h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Which object plays each role?'), h('div', { class: 'tpl-roles' }, roleRows)) : null,
+    ogRows.length ? h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Which object group plays each group role?'), h('div', { class: 'tpl-roles' }, ogRows)) : null,
     frameRows.length || soundRows.length || groupRows.length ? h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Other things the rows use'), frameRows, soundRows, groupRows) : null,
     globalsInfo.length ? h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Globals'), h('ul', { class: 'tpl-list' }, globalsInfo.map(([n, has, extra]) => h('li', null, `"${n}": ${has ? 'already in this project' : `will be added (${extra})`}`)))) : null,
     tpl.roles.length ? placeRow : null,
@@ -356,6 +399,7 @@ export async function insertTemplateFlow({ afterId = null, templateId = null } =
   if (result.createdGlobals.length) made.push(`added global${result.createdGlobals.length === 1 ? '' : 's'} ${result.createdGlobals.join(', ')}`);
   if (result.createdFrames.length) made.push(`added ${plural(result.createdFrames.length, 'frame')}`);
   if (result.createdSounds.length) made.push(`added ${plural(result.createdSounds.length, 'sound')}`);
+  if (result.createdObjectGroups && result.createdObjectGroups.length) made.push(`added object group${result.createdObjectGroups.length === 1 ? '' : 's'} ${result.createdObjectGroups.map((g) => `"${g.name}"`).join(', ')}`);
   app.status(`Inserted "${tpl.name}"${made.length ? `: ${made.join('; ')}` : ''}.`);
   if (result.notes.length) alertDialog(result.notes.join('\n\n'), { title: 'Almost done' });
   return result;
@@ -424,7 +468,7 @@ export function openTemplateManager() {
     }
     restoreBtn.classList.toggle('hidden', lib.hasExample());
   };
-  const restoreBtn = h('button', { class: 'btn small', type: 'button', dataset: { action: 'restore-example' }, onclick: () => lib.restoreExample() }, icon('sparkle', 13), 'Add the example back');
+  const restoreBtn = h('button', { class: 'btn small', type: 'button', dataset: { action: 'restore-example' }, onclick: () => lib.restoreExample() }, icon('sparkle', 13), 'Add the examples back');
   const top = h('div', { class: 'row tpl-lib-top' },
     h('button', { class: 'btn small', type: 'button', dataset: { action: 'import' }, onclick: importFlow }, icon('open', 13), 'Import...'),
     h('button', { class: 'btn small', type: 'button', dataset: { action: 'export-all' }, onclick: () => downloadBlob(lib.exportAllText(), 'eventide-templates.eventide-template.json', 'application/json') }, icon('export', 13), 'Export all'),

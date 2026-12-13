@@ -5,6 +5,9 @@ import { renderRuntime, loadImages } from './render.js';
 import { AudioEngine } from './audio.js';
 import { loadExtensions } from './extensions.js';
 import { normalizeProject } from './project.js';
+import { projectUsesGamepad } from './gamepad.js';
+
+const PAD_HINT_SECONDS = 8;
 
 const BLOCK_KEYS = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Tab', 'PageUp', 'PageDown', 'Home', 'End']);
 const BUTTONS = ['left', 'middle', 'right'];
@@ -63,6 +66,8 @@ export class Player {
       },
     });
     this.bindInput();
+    // Browsers only report a pad after one of its buttons is pressed, so games that read gamepads say so at first.
+    this.padHint = projectUsesGamepad(this.project) ? performance.now() : 0;
     this.fit();
     if (typeof ResizeObserver !== 'undefined') {
       this.ro = new ResizeObserver(() => this.fit());
@@ -104,6 +109,7 @@ export class Player {
       if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
       this.audio.ensure();
       input.keyDown(e.code);
+      this.padHint = 0; // playing with the keyboard: no need for the controller hint
       if (BLOCK_KEYS.has(e.code)) e.preventDefault();
     });
     this.on(window, 'keyup', (e) => {
@@ -153,6 +159,10 @@ export class Player {
       e.preventDefault();
     }, { passive: false });
     this.on(this.canvas, 'touchend', () => input.mouseUp('left'));
+    this.on(window, 'gamepadconnected', () => {
+      this.padHint = 0;
+      this.audio.ensure();
+    });
   }
 
   start() {
@@ -188,7 +198,40 @@ export class Player {
 
   draw() {
     if (this.rt && this.rt.frame) renderRuntime(this.ctx, this.rt);
+    if (this.padHint) this.drawPadHint();
     if (this.rt && this.rt.ended) this.drawEnded();
+  }
+
+  /** "Press any button on your controller", for the first few seconds of a game that reads gamepads. */
+  drawPadHint() {
+    if (this.rt.input.gamepads.count() > 0 || performance.now() - this.padHint > PAD_HINT_SECONDS * 1000) {
+      this.padHint = 0;
+      return;
+    }
+    const c = this.ctx;
+    const W = this.project.settings.width;
+    const H = this.project.settings.height;
+    const size = Math.max(10, Math.min(18, Math.round(W / 40)));
+    const text = 'Press any button on your controller';
+    c.save();
+    c.font = `bold ${size}px sans-serif`;
+    const w = c.measureText(text).width + size * 2;
+    const h = size * 2;
+    const x = (W - w) / 2;
+    const y = H - h - size;
+    c.globalAlpha = 0.85;
+    c.fillStyle = '#000';
+    if (typeof c.roundRect === 'function') {
+      c.beginPath();
+      c.roundRect(x, y, w, h, h / 2);
+      c.fill();
+    } else c.fillRect(x, y, w, h);
+    c.globalAlpha = 1;
+    c.fillStyle = '#fff';
+    c.textAlign = 'center';
+    c.textBaseline = 'middle';
+    c.fillText(text, W / 2, y + h / 2);
+    c.restore();
   }
 
   drawEnded() {

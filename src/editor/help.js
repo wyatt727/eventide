@@ -3,6 +3,8 @@
 import './styles/views.css';
 import extensionsDoc from '../../docs/EXTENSIONS.md?raw';
 import templatesDoc from '../../docs/TEMPLATES.md?raw';
+import objectGroupsDoc from '../../docs/OBJECT-GROUPS.md?raw';
+import gamepadDoc from '../../docs/GAMEPAD.md?raw';
 import { app } from './app.js';
 import { h, clear } from './dom.js';
 import { openDialog } from './ui/dialogs.js';
@@ -108,10 +110,16 @@ const TOPICS = {
     h('h3', null, 'When something goes wrong'),
     h('p', null, 'Errors in the preview log name the frame and the event number (the numbers shown in the event editor), and suggest the closest name when a function, global or object name has a typo. The log button in the preview shows how many errors there were.'),
     h('h3', null, 'Conditions by column'),
-    h('ul', null, ...['system', 'frame', 'timer', 'input', 'sound', 'create', 'active'].map((t) => {
+    h('ul', null, ...['system', 'frame', 'timer', 'input', 'gamepad', 'sound', 'create', 'active'].map((t) => {
       const list = registry.conditionsFor(t);
       return list.length ? h('li', null, h('b', null, t === 'active' ? 'Active objects' : t[0].toUpperCase() + t.slice(1)), `: ${list.map((c) => c.name).join(', ')}`) : null;
     }).filter(Boolean)))],
+  objectGroups: ['Object groups', () => h('div', { class: 'md' },
+    renderMarkdown(objectGroupsDoc),
+    app.project ? h('p', null, h('button', { class: 'btn small', type: 'button', onclick: () => app.call('manageObjectGroups') }, 'Open Object groups...')) : null)],
+  gamepads: ['Gamepads', () => h('div', { class: 'md' },
+    renderMarkdown(gamepadDoc),
+    h('p', null, h('button', { class: 'btn small', type: 'button', onclick: () => app.call('openGamepadTester') }, 'Open the gamepad tester')))],
   expressions: ['Expressions', () => {
     const byCat = new Map();
     for (const e of registry.expressions.values()) {

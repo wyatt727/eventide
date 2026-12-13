@@ -171,11 +171,21 @@ function pickPairs(rt, ctx, c, p, pairs) {
     b.flags.lastHit = a;
   }
   if (!as.size) return false;
-  if (!isBd && p.other === c.objectId) {
-    ctx.set(c.objectId, [...new Set([...as, ...bs])]);
+  if (isBd) {
+    ctx.set(c.objectId, [...as]);
+    return true;
+  }
+  const sideA = rt.memberIds(c.objectId);
+  const sideB = rt.memberIds(p.other);
+  if (sideA.some((id) => sideB.includes(id))) {
+    // The two sides share objects (the same object twice, or an object that is also in the other side's
+    // object group): an instance picked on either side stays picked.
+    const all = [...new Set([...as, ...bs])];
+    ctx.set(c.objectId, all.filter((i) => sideA.includes(i.defId)));
+    ctx.set(p.other, all.filter((i) => sideB.includes(i.defId)));
   } else {
     ctx.set(c.objectId, [...as]);
-    if (!isBd) ctx.set(p.other, [...bs]);
+    ctx.set(p.other, [...bs]);
   }
   return true;
 }
@@ -387,7 +397,7 @@ function createAt(rt, ctx, def, p, actId, origin) {
 act({
   code: 'create_object', target: 'create', name: 'Create an object', text: 'Create {object} at ({x}, {y}){relativeTo}',
   params: [
-    { key: 'object', label: 'Object', type: 'object' },
+    { key: 'object', label: 'Object', type: 'object', create: true },
     P.expr('x', 'X'), P.expr('y', 'Y'),
     { key: 'relativeTo', label: 'Relative to', type: 'objectOptional', default: '' },
     P.expr('layer', 'Layer number (0 = first)', '0'),
@@ -529,7 +539,7 @@ act({ code: 'set_angle', target: ['active'], name: 'Rotate', text: 'Rotate {obj}
 act({ code: 'set_scale', target: ['active'], name: 'Scale', text: 'Scale {obj} to {v}', params: [P.expr('v', 'Scale (1 = normal)', '1')], apply: (rt, i, p, ctx) => { i.scale = Math.max(0, rt.num(p.v, ctx)); } });
 act({
   code: 'shoot', target: ['active'], name: 'Launch an object', text: '{obj} launches {object} at speed {speed}',
-  params: [{ key: 'object', label: 'Object to launch', type: 'object' }, P.expr('speed', 'Speed (0-100)', '60')],
+  params: [{ key: 'object', label: 'Object to launch', type: 'object', create: true }, P.expr('speed', 'Speed (0-100)', '60')],
   apply: (rt, i, p, ctx, a) => {
     const def = rt.defByRef(p.object);
     if (!def) return;
@@ -643,7 +653,7 @@ fn({
   name: 'AltText', args: '"Object", "A"', category: 'Objects', help: 'Alterable text',
   fn: (rt, ctx, a) => { const i = rt.refInstance(ctx, a[0]); return i ? i.strings[String(a[1] ?? 'A').toUpperCase()] || '' : ''; },
 });
-fn({ name: 'Count', args: '"Object"', category: 'Objects', help: 'How many exist', fn: (rt, ctx, a) => { const d = rt.defByRef(a[0]); return d ? rt.instancesOf(d.id).length : 0; } });
+fn({ name: 'Count', args: '"Object"', category: 'Objects', help: 'How many exist (an object group counts all its objects)', fn: (rt, ctx, a) => { const d = rt.refTarget(a[0]); return d ? rt.instancesOf(d.id).length : 0; } });
 fn({
   name: 'Distance', args: '"Object1", "Object2"', category: 'Objects', help: 'Distance between two objects',
   fn: (rt, ctx, a) => { const i = rt.refInstance(ctx, a[0]); const j = rt.refInstance(ctx, a[1]); return i && j ? Math.hypot(j.x - i.x, j.y - i.y) : 0; },

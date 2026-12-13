@@ -6,7 +6,8 @@ import { keyCapture, dirPicker, toHexColor } from '../ui/widgets.js';
 import { walkEvents, LETTERS } from '../../runtime/util.js';
 import { COMPARE_OPS } from '../../runtime/util.js';
 import { exprField } from './expr-editor.js';
-import { targetName, BACKDROP_REF } from './describe.js';
+import { targetName, BACKDROP_REF, lineOwner } from './describe.js';
+import { objectGroupList, groupLabel } from '../object-groups.js';
 import { frameColumns } from './columns.js';
 
 const OP_LABELS = { '=': '= equal to', '!=': '!= different from', '<': '< less than', '<=': '<= less or equal', '>': '> greater than', '>=': '>= greater or equal' };
@@ -234,6 +235,8 @@ function paramEditor(param, value, ctx) {
       if (param.type === 'collider') opts.push([BACKDROP_REF, 'Backdrop obstacles (any)']);
       opts.push({ group: 'In this frame', options: inFrame.map((d) => [d.id, d.name]) });
       opts.push({ group: 'Other objects', options: rest.map((d) => [d.id, d.name]) });
+      // An object group can be tested or acted on, but not created: "Create" and "Launch" need one object.
+      if (!param.create) opts.push({ group: 'Object groups', options: objectGroupList(p).map((g) => [g.id, groupLabel(g)]) });
       if (value === undefined || value === null) current = param.type === 'objectOptional' ? '' : (inFrame[0] || rest[0] || {}).id || '';
       const el = select(opts, current, set);
       return { el, get: () => current, validate: () => (param.type === 'objectOptional' || current ? null : 'Choose an object.') };
@@ -278,7 +281,7 @@ export function editParams(def, item, { kind = 'condition', frame = app.frame, i
   const params = { ...defaultParams(def, { frame, objectId: item.objectId }), ...(item.params || {}) };
   const list = def.params || [];
   if (!list.length && (kind === 'action' || isNew)) return Promise.resolve({ params: {}, negate: !!item.negate });
-  const owner = app.project.objects[item.objectId] || null;
+  const owner = lineOwner(app.project, item.objectId);
   const editors = [];
   const form = h('div', { class: 'form ev-params' });
   if (def.help) form.appendChild(h('div', { class: 'hint ev-def-help' }, def.help));

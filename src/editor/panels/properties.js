@@ -10,6 +10,8 @@ import { registry } from '../../runtime/index.js';
 import { LETTERS, deepClone, walkEvents } from '../../runtime/util.js';
 import { renameObject, objectNameProblem, objectUsage, duplicateObject, deleteObject } from '../ops.js';
 import { setInstanceScale } from '../frame-resize.js';
+import { objectGroupList, groupsOfObject, setMembership } from '../object-groups.js';
+import { groupBadge } from '../events/columns.js';
 
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -143,9 +145,11 @@ function mount(body) {
       stat('Pictures', Object.keys(p.assets.images).length),
       stat('Sounds', Object.keys(p.assets.sounds).length),
       stat('Global values', p.globals.values.length),
+      stat('Object groups', objectGroupList(p).length),
       stat('Extensions', p.extensions.length),
       buttons(
         ['Global values...', 'globe', () => app.call('openGlobals')],
+        ['Object groups...', 'group', () => app.call('manageObjectGroups')],
         ['Sounds...', 'sound', () => app.call('openSoundLibrary')],
         ['Extensions...', 'puzzle', () => app.call('openExtensions')],
         ['Storyboard', 'storyboard', () => app.setView('storyboard')],
@@ -279,6 +283,7 @@ function mount(body) {
 
     // -- alterable values and texts
     if (!type || type.inEvents !== false) {
+      root.appendChild(section('Object groups', groupsBox(def), { id: 'props.obj.groups' }));
       root.appendChild(section('Alterable values', valuesTable(def), { id: 'props.obj.values' }));
       root.appendChild(section('Alterable texts', stringsTable(def), { id: 'props.obj.strings', open: false }));
     }
@@ -307,6 +312,51 @@ function mount(body) {
       ['Delete', 'trash', () => deleteObject(id), { danger: true }],
     ));
     root.appendChild(section('Usage', usage, { id: 'props.obj.usage', open: !shared }));
+  }
+
+  /** Chips for the object groups this object is in, plus a picker to join another (or a new) group. */
+  function groupsBox(def) {
+    const id = def.id;
+    const p = app.project;
+    const mine = groupsOfObject(p, def);
+    const chips = h('div', { class: 'og-chips' });
+    for (const g of mine) {
+      chips.appendChild(h('span', { class: 'og-chip', title: `In the object group "${g.name}"` },
+        groupBadge(g, 16),
+        h('span', { class: 'og-chip-name' }, g.name),
+        h('button', {
+          class: 'og-chip-x', type: 'button', title: `Take it out of "${g.name}"`, 'aria-label': `Take ${def.name} out of the object group ${g.name}`,
+          onclick: () => commit(`Take "${def.name}" out of group "${g.name}"`, (pp) => setMembership(pp, id, g.id, false), { rerender: true }),
+        }, icon('x', 12))));
+    }
+    if (!mine.length) chips.appendChild(h('span', { class: 'muted small' }, 'Not in any group.'));
+    const others = objectGroupList(p).filter((g) => !mine.includes(g));
+    const add = h('select', { class: 'input og-add', 'aria-label': 'Add to an object group' },
+      h('option', { value: '' }, 'Add to a group...'),
+      others.map((g) => h('option', { value: g.id }, g.name)),
+      h('option', { value: '#new' }, 'New object group...'));
+    add.addEventListener('change', async () => {
+      const v = add.value;
+      add.value = '';
+      if (!v) return;
+      if (v === '#new') {
+        own++;
+        try {
+          await app.call('newObjectGroup', { addObjectId: id });
+        } finally {
+          own--;
+        }
+        render();
+        return;
+      }
+      const g = others.find((x) => x.id === v);
+      if (g) commit(`Add "${def.name}" to group "${g.name}"`, (pp) => setMembership(pp, id, g.id, true), { rerender: true });
+    });
+    return h('div', null,
+      chips,
+      h('div', { class: 'props-field' }, add),
+      h('div', { class: 'hint' }, 'In events, "Group: Name" acts on every object in that group at once.'),
+      buttons(['Manage object groups...', 'group', () => app.call('manageObjectGroups')]));
   }
 
   function valuesTable(def) {

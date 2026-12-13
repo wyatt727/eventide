@@ -2,6 +2,20 @@
 // (tests/whatsnew.test.mjs checks that the two agree).
 export const WHATS_NEW = [
   {
+    version: '1.4',
+    items: [
+      'Object groups: one name for several objects, such as Enemies or Pickups (Clickteam calls them qualifiers). Make them in Project > Object groups..., or put the selected object in groups from the Properties panel. An object can be in many groups, and each group can have a color and an icon.',
+      'In the event editor "Group: Enemies" works like an object. Every condition, action and expression that takes an object offers the groups too, including collisions (object with group and group with group), the number of objects, Pick one at random, Destroy, alterable values and flags. "Player is overlapping Group: Enemies" then "Destroy Group: Enemies" destroys only the enemies that were touched.',
+      'Renaming a group keeps every event working and updates expressions such as Count("Enemies"). Deleting a group first says how many events use it, and Undo brings it all back.',
+      'Templates keep object groups: when you insert one, pick one of your groups or let Eventide make a new one. Objects the template makes join it.',
+      'Gamepads: a new Gamepad column in the event editor with Button pressed, held down and released (Pad 1 to 4 or Any pad, with Xbox button names), Stick pushed in 8 directions with a dead zone, Trigger pulled past, and Gamepad connected and disconnected. The Rumble action shakes pads that can.',
+      'New gamepad functions for expressions: StickX, StickY, Trigger, PadButton, PadCount and PadName.',
+      'Browsers only see a controller after one of its buttons is pressed, so games that use the gamepad show "Press any button on your controller" at the start. Help > Gamepad tester... shows every button, stick and trigger live, with a rumble test.',
+      'New example in the template library: "Custom 8-direction movement (keys + gamepad)" moves an object with the arrow keys, the left stick or the D-pad. Help > Gamepads also has a note for the Steam Deck.',
+      'Projects without object groups or gamepad events are saved exactly as before, and older projects open unchanged.',
+    ],
+  },
+  {
     version: '1.3',
     items: [
       'Event templates: save a group of events once and insert it into any project. Right-click a group (or press and hold on a touch screen) and pick "Save as template...", or use the template button on the group\'s header. Selected rows can be saved too; they are put in a group first.',

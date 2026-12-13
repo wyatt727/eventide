@@ -84,6 +84,35 @@ export function newComment(text = 'Comment') {
   return { type: 'comment', id: uid('cm'), text, color: '#e8d56a' };
 }
 
+// ---------------------------------------------------------------- object groups
+// project.objectGroups (optional): [{ id: 'og_...', name, color?, icon? }]. An object joins groups through
+// def.groups (optional): a list of group ids. Event lines use the group id where they would use an object id.
+
+export const OBJECT_GROUP_COLORS = ['#e8705a', '#e8b04a', '#7cc46a', '#4ab8c8', '#6a8ce8', '#b47ce8', '#e87cb4', '#9aa3b2'];
+
+export function newObjectGroup(name = 'Group', color = OBJECT_GROUP_COLORS[0]) {
+  return { id: uid('og'), name, color };
+}
+
+/** True for an id that names an object group of the project. */
+export function isObjectGroup(project, id) {
+  return !!(id && typeof id === 'string' && project.objectGroups && project.objectGroups.some((g) => g.id === id));
+}
+
+/** Find an object group by id or (case-insensitive) name. */
+export function findObjectGroup(project, ref) {
+  if (!ref || !project.objectGroups) return null;
+  const byId = project.objectGroups.find((g) => g.id === ref);
+  if (byId) return byId;
+  const low = String(ref).toLowerCase();
+  return project.objectGroups.find((g) => String(g.name).toLowerCase() === low) || null;
+}
+
+/** Ids of the objects that belong to an object group. */
+export function objectGroupMembers(project, groupId) {
+  return Object.values(project.objects).filter((o) => Array.isArray(o.groups) && o.groups.includes(groupId)).map((o) => o.id);
+}
+
 /** Find an object definition by id or (case-insensitive) name. */
 export function findObject(project, ref) {
   if (!ref) return null;
@@ -134,6 +163,7 @@ export function normalizeProject(p) {
     else delete p.palette;
   }
   p.frames = Array.isArray(p.frames) && p.frames.length ? p.frames : [newFrame('Frame 1', p.settings)];
+  normalizeObjectGroups(p);
   for (const o of Object.values(p.objects)) {
     o.values = o.values || {};
     o.valueNames = o.valueNames || {};
@@ -181,6 +211,40 @@ export function normalizeProject(p) {
     });
   }
   return p;
+}
+
+/**
+ * Object groups are optional: a project without them has no `objectGroups` and no `def.groups`. Drops broken
+ * entries, gives every group a unique id and name, and removes memberships of groups that no longer exist.
+ */
+function normalizeObjectGroups(p) {
+  if (p.objectGroups !== undefined && !Array.isArray(p.objectGroups)) delete p.objectGroups;
+  if (p.objectGroups) {
+    const ids = new Set();
+    const names = new Set();
+    p.objectGroups = p.objectGroups.filter((g) => g && typeof g === 'object' && String(g.name ?? '').trim());
+    for (const g of p.objectGroups) {
+      if (typeof g.id !== 'string' || !g.id || ids.has(g.id)) g.id = uid('og');
+      ids.add(g.id);
+      let name = String(g.name).trim();
+      for (let n = 2; names.has(name.toLowerCase()); n++) name = `${String(g.name).trim()} ${n}`;
+      g.name = name;
+      names.add(name.toLowerCase());
+      if (g.color !== undefined && !/^#[0-9a-f]{6}$/i.test(String(g.color))) delete g.color;
+      if (g.icon !== undefined) {
+        const icon = Array.from(String(g.icon).trim()).slice(0, 2).join('');
+        if (icon) g.icon = icon;
+        else delete g.icon;
+      }
+    }
+  }
+  const known = new Set((p.objectGroups || []).map((g) => g.id));
+  for (const o of Object.values(p.objects)) {
+    if (o.groups === undefined) continue;
+    const list = Array.isArray(o.groups) ? [...new Set(o.groups.filter((id) => known.has(id)))] : [];
+    if (list.length) o.groups = list;
+    else delete o.groups;
+  }
 }
 
 /**

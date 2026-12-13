@@ -8,7 +8,8 @@ import { showMenu } from '../ui/menu.js';
 import { registry } from '../../runtime/index.js';
 import { walkEvents } from '../../runtime/util.js';
 import { describeAction, describeCondition, targetKind } from './describe.js';
-import { otherEventObjects, targetIcon } from './columns.js';
+import { otherEventObjects, targetIcon, frameColumns } from './columns.js';
+import { objectGroupList, groupLabel } from '../object-groups.js';
 import { defFitsTarget } from './pickers.js';
 import * as ops from './ops.js';
 
@@ -90,13 +91,17 @@ function setAllCollapsed(collapsed) {
 export async function addColumnFlow() {
   const p = app.project;
   const others = otherEventObjects(p, app.frame);
-  if (!others.length) {
-    app.status('Every object already has a column here.');
+  const shown = new Set(frameColumns(p, app.frame).map((c) => c.id));
+  const groups = objectGroupList(p).filter((g) => !shown.has(g.id));
+  if (!others.length && !groups.length) {
+    app.status('Every object and object group already has a column here.');
     return;
   }
-  const id = await chooseDialog('Show an object column', others.map((d) => ({
-    id: d.id, label: d.name, hint: app.objectType(d) ? app.objectType(d).name : d.type, icon: targetIcon(d.id, 16),
-  })), { width: 420, placeholder: 'Type to filter objects' });
+  const items = others.map((d) => ({
+    id: d.id, label: d.name, hint: app.objectType(d) ? app.objectType(d).name : d.type, icon: targetIcon(d.id, 16), group: 'Objects',
+  }));
+  for (const g of groups) items.push({ id: g.id, label: groupLabel(g), hint: 'Object group', icon: targetIcon(g.id, 16), group: 'Object groups' });
+  const id = await chooseDialog('Show an object column', items, { width: 420, placeholder: 'Type to filter objects' });
   if (id) ops.addObjectColumn(id);
 }
 
@@ -294,7 +299,7 @@ export function isKnownTarget(p, objectId) {
 export function groupMenu(g) {
   ensureSelected(g.id);
   return [
-    { header: `Group: ${g.name}` },
+    { header: `Event group: ${g.name}` },
     { label: 'Rename...', icon: 'pencil', shortcut: 'F2', run: () => ops.flowRenameGroup(g.id) },
     { label: 'Active when the frame starts', checked: g.active !== false, run: () => ops.updateItem(g.id, { active: g.active === false }, g.active === false ? 'Activate group' : 'Deactivate group') },
     { label: g.collapsed ? 'Expand' : 'Collapse', icon: g.collapsed ? 'chevronDown' : 'chevronRight', run: () => ops.updateItem(g.id, { collapsed: !g.collapsed }, g.collapsed ? 'Expand group' : 'Collapse group') },

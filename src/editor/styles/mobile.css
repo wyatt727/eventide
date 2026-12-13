@@ -240,3 +240,11 @@ html.touch .spr-anim-list .list-item .spr-more { visibility: visible; }
 
 /* phone preview with the on-screen pad (the controls themselves are styled by the runtime) */
 .preview-stage.pad-on .preview-ended { bottom: auto; top: 10px; }
+
+/* Object group chips and checkboxes: finger-sized on touch screens */
+html.touch .og-chip { padding: 4px 4px 4px 8px; font-size: 14px; }
+html.touch .og-chip-x { width: 34px; height: 34px; }
+html.touch .og-member { min-height: 40px; }
+html.touch .og-line .og-color { width: 44px; height: 40px; }
+html.touch .gp-btn { min-height: 34px; }
+html.touch .gp-triggers { grid-template-columns: auto 90px auto; }

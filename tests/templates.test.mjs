@@ -7,7 +7,7 @@ import {
 import { walkEvents } from '../src/runtime/util.js';
 import {
   captureTemplate, renameRoles, planInsert, applyTemplate, visitExpression, exampleTemplate, normalizeTemplate,
-  readTemplateFile, templateFile, incompatibleLines, roleUsage, EXAMPLE_ID,
+  readTemplateFile, templateFile, incompatibleLines, roleUsage, EXAMPLE_ID, EXAMPLE_PAD_ID, examplePadTemplate,
 } from '../src/editor/templates/core.js';
 import { createLibrary, memoryStorage, STORAGE_KEY } from '../src/editor/templates/library.js';
 import { app } from '../src/editor/app.js';
@@ -324,14 +324,16 @@ test('the library seeds the example once, saves, renames, replaces, deletes, exp
   const store = memoryStorage();
   const lib = createLibrary(store);
   let list = lib.list();
-  assert.equal(list.length, 1);
-  assert.equal(list[0].example, EXAMPLE_ID);
-  // deleting the example sticks, even in a fresh library over the same storage
-  lib.remove(list[0].id);
+  assert.equal(list.length, 2);
+  assert.deepEqual(list.map((t) => t.example).sort(), [EXAMPLE_ID, EXAMPLE_PAD_ID].sort());
+  // deleting the examples sticks, even in a fresh library over the same storage
+  for (const t of list) lib.remove(t.id);
   assert.equal(createLibrary(store).list().length, 0);
   assert.ok(!lib.hasExample());
   lib.restoreExample();
   assert.ok(lib.hasExample());
+  assert.equal(lib.list().length, 2);
+  for (const t of lib.list().filter((x) => x.example === EXAMPLE_PAD_ID)) lib.remove(t.id);
 
   const { p, g } = sourceProject();
   const saved = lib.add(captureTemplate(p, g, { name: 'Moves' }));
@@ -351,7 +353,7 @@ test('the library seeds the example once, saves, renames, replaces, deletes, exp
 
   // export all -> import into a new browser
   const other = createLibrary(memoryStorage());
-  other.remove(other.list()[0].id);
+  for (const t of other.list()) other.remove(t.id);
   const res = other.importText(lib.exportAllText());
   assert.equal(res.added.length, 2);
   assert.deepEqual(other.list().map((t) => t.name).sort(), lib.list().map((t) => t.name).sort());
@@ -370,4 +372,57 @@ test('projects stay the same shape: nothing about templates is stored in them', 
   assert.ok(!json.includes('eventide-template'));
   const copy = normalizeProject(JSON.parse(json));
   assert.equal(copy.frames[0].events.length, 1);
+});
+
+test('a 1.3 library gets the keys + gamepad example once, and a deleted one stays deleted', () => {
+  const store = memoryStorage();
+  // what 1.3 saved: seeded, the first example only, no seededExamples list
+  store.set(STORAGE_KEY, JSON.stringify({ version: 1, seeded: true, templates: [exampleTemplate()] }));
+  const lib = createLibrary(store);
+  assert.deepEqual(lib.list().map((t) => t.example).sort(), [EXAMPLE_ID, EXAMPLE_PAD_ID].sort());
+  assert.deepEqual(JSON.parse(store.get(STORAGE_KEY)).seededExamples.sort(), [EXAMPLE_ID, EXAMPLE_PAD_ID].sort());
+  lib.remove(lib.list().find((t) => t.example === EXAMPLE_PAD_ID).id);
+  assert.deepEqual(createLibrary(store).list().map((t) => t.example), [EXAMPLE_ID]);
+  // a 1.3 user who had deleted the first example only gets the new one
+  const store2 = memoryStorage();
+  store2.set(STORAGE_KEY, JSON.stringify({ version: 1, seeded: true, templates: [] }));
+  assert.deepEqual(createLibrary(store2).list().map((t) => t.example), [EXAMPLE_PAD_ID]);
+});
+
+test('the keys + gamepad example inserts and moves the Player with the stick, the D-pad and the keys', () => {
+  const t = examplePadTemplate();
+  assert.equal(normalizeTemplate(JSON.parse(JSON.stringify(t))).events.length, 1);
+  assert.deepEqual(incompatibleLines(t, 'r1', 'active'), []);
+  const p = makeProject();
+  const r = applyTemplate(p, p.frames[0], t);
+  const player = Object.values(p.objects).find((o) => o.name === 'Player');
+  assert.ok(player && player.type === 'active');
+  assert.equal(r.group.name, 'Custom 8-direction movement (keys + gamepad)');
+  place(p, player, 100, 100);
+  let pads = [];
+  const rt = run(p, { gamepads: () => pads });
+  const me = () => rt.instances.find((i) => i.def.id === player.id);
+  steps(rt, 5);
+  assert.deepEqual([me().x, me().y], [100, 100], 'no pad, no keys: it stays put');
+  const pad = (axes, down = []) => ({ index: 0, id: 'Test pad', mapping: 'standard', connected: true, axes, buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: down.includes(i), value: down.includes(i) ? 1 : 0 })) });
+  pads = [pad([1, 0, 0, 0])];
+  steps(rt, 10);
+  assert.equal(me().x, 130, 'full push right: Speed 3 per tick');
+  assert.equal(me().dir, 0);
+  pads = [pad([0, 0.625, 0, 0])];
+  steps(rt, 10);
+  assert.ok(Math.abs(me().y - 115) < 1e-6, `a half push moves half as fast (y=${me().y})`);
+  assert.equal(me().dir, 24);
+  pads = [pad([0, 0, 0, 0], [12, 14])];
+  const y0 = me().y;
+  steps(rt, 1);
+  assert.equal(me().dir, 12, 'D-pad up + left faces up-left');
+  assert.ok(Math.abs((y0 - me().y) - 3 / Math.SQRT2) < 1e-6, 'diagonals are not faster');
+  pads = [pad([0, 0, 0, 0])];
+  const x0 = me().x;
+  rt.input.keyDown('ArrowLeft');
+  steps(rt, 2);
+  assert.equal(me().x, x0 - 6, 'the arrow keys still work');
+  assert.equal(me().dir, 16);
+  assert.deepEqual(rt.logs.filter(([l]) => l === 'error'), []);
 });

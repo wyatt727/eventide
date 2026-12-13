@@ -4,6 +4,7 @@ import { chooseDialog } from '../ui/dialogs.js';
 import { registry, SYSTEM_TARGETS } from '../../runtime/index.js';
 import { frameColumns, otherEventObjects, targetIcon, systemIconName } from './columns.js';
 import { targetKind, targetName, isSystemTarget } from './describe.js';
+import { GROUP_KIND, objectGroupList, defFitsGroup, groupLabel as objectGroupLabel, groupMemberDefs, getObjectGroup } from '../object-groups.js';
 
 /**
  * Choose the object (or system target) a new condition/action belongs to.
@@ -24,6 +25,11 @@ export function pickTarget(kind = 'condition', frame = app.frame) {
     const t = app.objectType(d);
     items.push({ id: d.id, label: d.name, hint: t ? t.name : d.type, icon: targetIcon(d.id, 16), group: 'Other objects' });
   }
+  for (const g of objectGroupList(p)) {
+    const members = groupMemberDefs(p, g.id).map((d) => d.name);
+    const hint = members.length ? `Object group: ${members.slice(0, 4).join(', ')}${members.length > 4 ? ` and ${members.length - 4} more` : ''}` : 'Object group (no objects in it yet)';
+    items.push({ id: g.id, label: objectGroupLabel(g), hint, icon: targetIcon(g.id, 16), group: 'Object groups' });
+  }
   return chooseDialog(kind === 'condition' ? 'New condition: which object?' : 'New action: which object?', items, {
     width: 440, placeholder: 'Type to filter objects', emptyText: 'No objects match.',
   });
@@ -32,6 +38,7 @@ export function pickTarget(kind = 'condition', frame = app.frame) {
 /** Does a condition/action definition fit this object (type, and movement when the def needs one)? */
 export function defFitsTarget(def, objectId) {
   if (isSystemTarget(objectId)) return registry.appliesTo(def, objectId);
+  if (getObjectGroup(app.project, objectId)) return defFitsGroup(app.project, def, objectId);
   const obj = app.project.objects[objectId];
   if (!obj || !registry.appliesTo(def, obj.type)) return false;
   if (def.movement && !(obj.movement && obj.movement.type === def.movement)) return false;
@@ -66,14 +73,20 @@ function pickFrom(title, defs, objectId) {
   return chooseDialog(title, items, { width: 480, placeholder: 'Type to filter', emptyText: 'Nothing fits this object.' });
 }
 
+/** Conditions (or actions) offered for a target. A group gets every one that fits all of its objects. */
+function defsFor(list, kind) {
+  if (kind === GROUP_KIND) return [...list.values()].filter((d) => !d.hidden);
+  return [...list.values()].filter((d) => !d.hidden && registry.appliesTo(d, kind));
+}
+
 export function pickCondition(objectId) {
   const kind = targetKind(app.project, objectId);
   if (!kind) return Promise.resolve(null);
-  return pickFrom(`Condition for ${targetName(app.project, objectId)}`, registry.conditionsFor(kind), objectId);
+  return pickFrom(`Condition for ${targetName(app.project, objectId)}`, defsFor(registry.conditions, kind), objectId);
 }
 
 export function pickAction(objectId) {
   const kind = targetKind(app.project, objectId);
   if (!kind) return Promise.resolve(null);
-  return pickFrom(`Action for ${targetName(app.project, objectId)}`, registry.actionsFor(kind), objectId);
+  return pickFrom(`Action for ${targetName(app.project, objectId)}`, defsFor(registry.actions, kind), objectId);
 }

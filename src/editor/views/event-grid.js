@@ -239,6 +239,11 @@ app.registerView({
         items.push({ label: 'Object properties', icon: 'gear', run: () => app.select({ kind: 'object', objectId: c.id, instances: [] }) });
         items.push({ label: 'Hide this column', disabled: !extra, run: () => ops.removeObjectColumn(c.id) });
         if (!extra) items.push({ label: 'Columns of placed or used objects always show', disabled: true });
+      } else if (c.kind === 'group') {
+        items.push({ label: c.hint || '', disabled: true });
+        items.push({ label: 'Object groups...', icon: 'gear', disabled: !app.services.manageObjectGroups, run: () => app.call('manageObjectGroups', c.id) });
+        items.push({ label: 'Hide this column', disabled: !extra, run: () => ops.removeObjectColumn(c.id) });
+        if (!extra) items.push({ label: 'Columns of groups the events use always show', disabled: true });
       } else items.push({ label: c.hint || '', disabled: true });
       return items;
     };

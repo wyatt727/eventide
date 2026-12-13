@@ -304,6 +304,7 @@ class App extends Emitter {
   /** Unique object name: "Hero", "Hero 2", ... */
   uniqueObjectName(base) {
     const names = new Set(Object.values(this.project.objects).map((o) => o.name.toLowerCase()));
+    for (const g of this.project.objectGroups || []) names.add(String(g.name).toLowerCase()); // object groups share the name space
     if (!names.has(base.toLowerCase())) return base;
     for (let n = 2; ; n++) if (!names.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;
   }

@@ -6,6 +6,7 @@ import { openDialog } from '../ui/dialogs.js';
 import { showMenu } from '../ui/menu.js';
 import { registry, expr } from '../../runtime/index.js';
 import { LETTERS } from '../../runtime/util.js';
+import { objectGroupList, groupOwner, groupLabel } from '../object-groups.js';
 
 /** Problems with an expression: { error } (blocks saving) or { warning } or null. */
 export function checkExpression(src, { kind = 'number' } = {}) {
@@ -84,9 +85,8 @@ export function insertMenuItems(insert) {
     })),
   }));
   const objs = objectsForMenus();
-  const objItems = objs.length
-    ? objs.map((def) => ({
-      label: def.name,
+  const objectMenu = (def) => ({
+      label: def.isGroup ? groupLabel(def) : def.name,
       submenu: () => [
         ...objectFunctionsFor(def).map((f) => ({ label: f.label, shortcut: f.hint, run: () => insert(f.text) })),
         '-',
@@ -101,8 +101,14 @@ export function insertMenuItems(insert) {
         { label: 'Number of them', run: () => insert(`Count(${q(def.name)})`) },
         { label: 'Distance to...', run: () => insert(`Distance(${q(def.name)}, `, '"")') },
       ],
-    }))
-    : [{ label: 'No objects yet', disabled: true }];
+    });
+  // Object groups: Count("Enemies") counts every object in the group; X("Enemies") and the like read the
+  // instance the action is working on (or the first picked one).
+  const groups = p ? objectGroupList(p).map((g) => groupOwner(p, g.id)) : [];
+  const objItems = [
+    ...(objs.length ? objs.map(objectMenu) : [{ label: 'No objects yet', disabled: true }]),
+    ...(groups.length ? [{ header: 'Object groups' }, ...groups.map(objectMenu)] : []),
+  ];
   const gv = (p && p.globals.values) || [];
   const gs = (p && p.globals.strings) || [];
   const globalItems = [

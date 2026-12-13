@@ -506,6 +506,34 @@ async function main() {
       }
     } else check(`[${P}] press and hold a group: Save as template and Insert template below`, false, 'no group in the sample');
 
+    // 1.4 object groups and the gamepad tester by finger: the windows fit and every control is big enough to tap
+    await page.evaluate(async () => {
+      const { app } = window.Eventide;
+      const first = Object.values(app.project.objects).find((o) => o.type === 'active');
+      await app.call('newObjectGroup', { name: 'Finger group', addObjectId: first && first.id });
+      app.call('manageObjectGroups');
+    });
+    await page.waitForSelector('.og-dlg .og-row', { timeout: 3000 }).catch(() => {});
+    await sleep(150);
+    const ogm = await page.evaluate(() => ({ dlg: rectOf('.og-dlg'), x: rectOf('.og-dlg .dlg-x'), small: smallTargets('.og-dlg').small, rows: document.querySelectorAll('.og-dlg .og-row').length, W: innerWidth, docW: document.documentElement.scrollWidth }));
+    check(`[${P}] the Object groups window fits the screen, every control big enough to tap`, ogm.rows >= 1 && inView(ogm.dlg) && inView(ogm.x) && ogm.small.length === 0 && ogm.docW <= ogm.W + 1, `${ogm.rows} rows${ogm.dlg ? `, ${Math.round(ogm.dlg.w)}x${Math.round(ogm.dlg.h)}` : ', missing'}${ogm.small.length ? `; small: ${ogm.small.slice(0, 5).join(', ')}` : ''}`);
+    const objBtn = await page.evaluate(() => { const b = [...document.querySelectorAll('.og-dlg .og-row .btn')].find((e) => /Objects/.test(e.textContent)); return b ? rectOf(b) : null; });
+    if (objBtn) {
+      await t.tap(objBtn.cx, objBtn.cy);
+      await sleep(150);
+    }
+    const members = await page.evaluate(() => [...document.querySelectorAll('.og-dlg .og-member')].map((e) => rectOf(e)));
+    check(`[${P}] tapping Objects lists the objects as finger-sized rows`, members.length > 0 && members.every((r) => r.h >= 39.5), `${members.length} rows${members.length ? `, ${Math.round(members[0].h)}px tall` : ''}`);
+    await t.tapSel('.og-dlg .dlg-foot .btn.primary');
+    await page.waitForFunction(() => !document.querySelector('.og-dlg'), null, { timeout: 3000 }).catch(() => {});
+    await page.evaluate(() => window.Eventide.app.call('openGamepadTester'));
+    await page.waitForSelector('.gp-dlg .gp-hint', { timeout: 3000 }).catch(() => {});
+    await sleep(150);
+    const gpt = await page.evaluate(() => ({ dlg: rectOf('.gp-dlg'), x: rectOf('.gp-dlg .dlg-x'), small: smallTargets('.gp-dlg').small, hint: (document.querySelector('.gp-dlg .gp-hint') || {}).textContent || '' }));
+    check(`[${P}] the gamepad tester fits the screen and asks for a button press`, inView(gpt.dlg) && inView(gpt.x) && gpt.small.length === 0 && /Press any button/.test(gpt.hint), `${gpt.dlg ? `${Math.round(gpt.dlg.w)}x${Math.round(gpt.dlg.h)}` : 'missing'}${gpt.small.length ? `; small: ${gpt.small.join(', ')}` : ''}`);
+    await t.tapSel('.gp-dlg .dlg-foot .btn.primary');
+    await page.waitForFunction(() => !document.querySelector('.gp-dlg'), null, { timeout: 3000 }).catch(() => {});
+
     // pixel editor 1.2 controls: oval tool, palette picker, canvas size anchors, all tappable
     await page.evaluate(() => { window.Eventide.app.call('newImage', { w: 16, h: 16, name: 'Finger oval' }); });
     await page.waitForSelector('.pxe-dlg canvas', { timeout: 5000 });

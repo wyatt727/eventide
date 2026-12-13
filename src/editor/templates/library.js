@@ -1,7 +1,7 @@
 // The template library: templates saved in this browser, shared by every project you open here.
 // Stored in localStorage (small JSON); tests pass their own storage.
 import { uid, deepClone } from '../../runtime/util.js';
-import { normalizeTemplate, readTemplateFile, libraryFile, templateFile, exampleTemplate, EXAMPLE_ID } from './core.js';
+import { normalizeTemplate, readTemplateFile, libraryFile, templateFile, EXAMPLES } from './core.js';
 
 export const STORAGE_KEY = 'eventide.templates.v1';
 
@@ -37,7 +37,12 @@ export function createLibrary(storage = browserStorage()) {
     } catch {
       data = null;
     }
-    state = { seeded: !!(data && data.seeded), templates: [] };
+    // `seededExamples` lists the built-in examples this library has been given once (1.3 libraries only had the
+    // first). A deleted example stays deleted; an example added in a later version arrives once.
+    const seededExamples = data && Array.isArray(data.seededExamples)
+      ? data.seededExamples.filter((id) => typeof id === 'string')
+      : data && data.seeded ? [EXAMPLES[0][0]] : [];
+    state = { seeded: !!(data && data.seeded), seededExamples, templates: [] };
     for (const t of (data && Array.isArray(data.templates)) ? data.templates : []) {
       try {
         state.templates.push(normalizeTemplate(t));
@@ -45,9 +50,13 @@ export function createLibrary(storage = browserStorage()) {
         // drop a broken entry rather than lose the whole library
       }
     }
-    if (!state.seeded) {
+    const missing = EXAMPLES.filter(([id]) => !state.seededExamples.includes(id));
+    if (!state.seeded || missing.length) {
       state.seeded = true;
-      if (!state.templates.some((t) => t.example === EXAMPLE_ID)) state.templates.unshift(exampleTemplate());
+      for (const [id, make] of missing) {
+        state.seededExamples.push(id);
+        if (!state.templates.some((t) => t.example === id)) state.templates.push(make());
+      }
       save();
     }
     return state;
@@ -55,7 +64,7 @@ export function createLibrary(storage = browserStorage()) {
 
   const save = () => {
     try {
-      storage.set(STORAGE_KEY, JSON.stringify({ version: 1, seeded: state.seeded, templates: state.templates }));
+      storage.set(STORAGE_KEY, JSON.stringify({ version: 1, seeded: state.seeded, seededExamples: state.seededExamples, templates: state.templates }));
     } catch (e) {
       throw new Error(`The template could not be saved in this browser (${e && e.message ? e.message : 'storage is full or turned off'}).`);
     }
@@ -127,16 +136,25 @@ export function createLibrary(storage = browserStorage()) {
       save();
       return true;
     },
+    /** True when every built-in example is in the library. */
     hasExample() {
-      return load().templates.some((t) => t.example === EXAMPLE_ID);
+      const s = load();
+      return EXAMPLES.every(([id]) => s.templates.some((t) => t.example === id));
     },
+    /** Put back the built-in examples that were deleted. Returns the first one added (or null). */
     restoreExample() {
-      if (api.hasExample()) return null;
-      const t = exampleTemplate();
-      t.name = uniqueName(t.name);
-      load().templates.push(t);
+      const s = load();
+      let first = null;
+      for (const [id, make] of EXAMPLES) {
+        if (s.templates.some((t) => t.example === id)) continue;
+        const t = make();
+        t.name = uniqueName(t.name);
+        s.templates.push(t);
+        first = first || t;
+      }
+      if (!first) return null;
       save();
-      return deepClone(t);
+      return deepClone(first);
     },
     /** Import a template or library file's text. Returns { added: [template], skipped: n }. */
     importText(text) {

@@ -24,6 +24,8 @@ import './dialogs/pixel-editor.js';
 import './dialogs/sounds.js';
 import './dialogs/settings.js';
 import './dialogs/globals.js';
+import './dialogs/object-groups.js';
+import './dialogs/gamepad-tester.js';
 import './dialogs/extensions.js';
 import './templates/ui.js';
 import './preview.js';
@@ -115,11 +117,13 @@ C({ id: 'newFrame', label: 'New frame', icon: 'plus', enabled: hasProject, run: 
 } });
 C({ id: 'appProperties', label: 'Application properties', icon: 'gear', enabled: hasProject, run: () => app.select({ kind: 'app' }) });
 C({ id: 'globals', label: 'Global values and texts...', icon: 'globe', enabled: hasProject, run: () => app.call('openGlobals') });
+C({ id: 'objectGroups', label: 'Object groups...', icon: 'group', enabled: hasProject, run: () => app.call('manageObjectGroups') });
 C({ id: 'sounds', label: 'Sounds...', icon: 'sound', enabled: hasProject, run: () => app.call('openSoundLibrary') });
 C({ id: 'extensions', label: 'Extensions...', icon: 'puzzle', enabled: hasProject, run: () => app.call('openExtensions') });
 C({ id: 'settings', label: 'Preferences...', icon: 'gear', keys: 'Ctrl+,', run: () => app.call('openSettings') });
 C({ id: 'shortcuts', label: 'Keyboard shortcuts...', icon: 'keyboard', run: () => app.call('openSettings', 'shortcuts') });
 C({ id: 'help', label: 'Help', icon: 'help', keys: 'F1', run: () => app.call('openHelp') });
+C({ id: 'gamepadTester', label: 'Gamepad tester...', icon: 'gamepad', run: () => app.call('openGamepadTester') });
 C({ id: 'startScreen', label: 'Start screen', icon: 'sparkle', run: () => app.call('showStart') });
 C({ id: 'toggleTheme', label: 'Switch light/dark theme', icon: 'sun', keys: 'Alt+T', run: () => setPref('theme', prefs.theme === 'light' ? 'dark' : 'light') });
 
@@ -166,9 +170,9 @@ const menus = [
     ],
   },
   { label: 'Insert', items: () => [{ header: 'New object' }, ...objectTypeItems(), '-', cmd('newFrame'), '-', { header: 'Event templates' }, cmd('templates.insert'), cmd('templates.save'), cmd('templates.library')] },
-  { label: 'Project', items: () => [cmd('appProperties'), cmd('globals'), cmd('sounds'), cmd('extensions')] },
+  { label: 'Project', items: () => [cmd('appProperties'), cmd('globals'), cmd('objectGroups'), cmd('sounds'), cmd('extensions')] },
   { label: 'Run', items: () => [cmd('runApp'), cmd('runFrame')] },
-  { label: 'Help', items: () => [cmd('help'), cmd('shortcuts'), { label: 'Event templates', icon: 'template', run: () => app.call('openHelp', 'templates') }, { label: 'Writing extensions', icon: 'puzzle', run: () => app.call('openHelp', 'extensions') }, '-', { label: "What's new", icon: 'sparkle', run: () => app.call('openHelp', 'whatsnew') }, { label: 'About Eventide', run: () => app.call('openHelp', 'about') }] },
+  { label: 'Help', items: () => [cmd('help'), cmd('shortcuts'), { label: 'Event templates', icon: 'template', run: () => app.call('openHelp', 'templates') }, { label: 'Writing extensions', icon: 'puzzle', run: () => app.call('openHelp', 'extensions') }, cmd('gamepadTester'), '-', { label: "What's new", icon: 'sparkle', run: () => app.call('openHelp', 'whatsnew') }, { label: 'About Eventide', run: () => app.call('openHelp', 'about') }] },
 ];
 
 const toolbar = [

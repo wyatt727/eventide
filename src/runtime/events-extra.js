@@ -117,7 +117,7 @@ act({
 // ---------------------------------------------------------------- particles
 act({
   code: 'spray', target: 'object', name: 'Spray copies of an object (particles)', text: '{obj} sprays {count} {object} (speed {speed}, lasting {life} s)',
-  params: [{ key: 'object', label: 'Object to spray', type: 'object' }, expr('count', 'How many', '12'), expr('speed', 'Speed (0-100)', '40'), expr('life', 'Lasting (seconds, 0 = forever)', '0.6')],
+  params: [{ key: 'object', label: 'Object to spray', type: 'object', create: true }, expr('count', 'How many', '12'), expr('speed', 'Speed (0-100)', '40'), expr('life', 'Lasting (seconds, 0 = forever)', '0.6')],
   help: 'Creates copies at the object\'s position flying out in every direction. They fade out and disappear after the time you give. Small Actives make good sparks, dust and debris.',
   apply: (rt, i, p, ctx, a) => {
     const def = rt.defByRef(p.object);

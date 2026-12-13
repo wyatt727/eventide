@@ -91,6 +91,7 @@ function mount(body, { tools } = {}) {
       '-',
       { label: 'New frame', icon: 'plus', run: () => newFrameAt(p.frames.length) },
       { label: 'Global values and texts...', icon: 'globe', run: () => app.call('openGlobals') },
+      { label: 'Object groups...', icon: 'group', run: () => app.call('manageObjectGroups') },
     ]);
     tree.appendChild(appRow);
 

@@ -8,5 +8,7 @@ import './movements.js';
 import './objects.js';
 import './events-builtin.js';
 import './events-extra.js';
+import './events-gamepad.js';
 export { framesFor, findAnim, drawShape, drawText, drawCounter, counterText, fontString, currentFrameEntry, activeScale } from './objects.js';
 export { bounceInstance, movementState, ARROW_KEYS } from './movements.js';
+export { GamepadInput, PAD_BUTTONS, buttonIndex, buttonName, applyDeadZone, stickSector, DEFAULT_DEAD_ZONE, projectUsesGamepad } from './gamepad.js';

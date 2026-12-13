@@ -7,6 +7,7 @@ export const SYSTEM_TARGETS = [
   { id: 'frame', name: 'Storyboard', glyph: 'film', hint: 'Change frame, restart, end, camera' },
   { id: 'timer', name: 'Timer', glyph: 'clock', hint: 'Every N seconds, timer comparisons' },
   { id: 'input', name: 'Keyboard & Mouse', glyph: 'keys', hint: 'Keys, mouse buttons, clicks' },
+  { id: 'gamepad', name: 'Gamepad', glyph: 'gamepad', hint: 'Controller buttons, sticks, triggers and rumble' },
   { id: 'sound', name: 'Sound', glyph: 'note', hint: 'Play and stop sounds' },
   { id: 'create', name: 'Create', glyph: 'plus', hint: 'Create new objects' },
 ];

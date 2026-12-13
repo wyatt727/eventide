@@ -3,6 +3,7 @@
 import { registry as defaultRegistry } from './registry.js';
 import { compile, evaluate, toNum } from './expr.js';
 import { makeRng, clamp, closestName } from './util.js';
+import { GamepadInput } from './gamepad.js';
 
 const LOOP_LIMIT = 100000; // turns one "Start a loop" may run, so a typo can't freeze the game
 
@@ -14,6 +15,7 @@ export class InputState {
     this.buttons = new Set();
     this.clicks = [];
     this.mouse = { x: 0, y: 0, inside: false };
+    this.gamepads = new GamepadInput(); // polled once per tick by the runtime
   }
   keyDown(code) {
     if (!this.down.has(code)) {
@@ -65,18 +67,46 @@ export class EventContext {
       ident: (name) => rt.identExpression(name, ctx),
     };
   }
-  /** Selected (or all) live instances of an object. */
+  /**
+   * Selected (or all) live instances of an object. An object group has no selection of its own: it is the
+   * selections of its member objects put together, so picking through the group also picks the members.
+   */
   get(defId) {
+    const g = this.rt.objectGroup(defId);
+    if (g) {
+      const out = [];
+      for (const m of g.members) for (const i of this.get(m)) out.push(i);
+      return out;
+    }
     const s = this.sol.get(defId);
     return (s || this.rt.instancesOf(defId)).filter((i) => !i.dead);
   }
   set(defId, list) {
+    const g = this.rt.objectGroup(defId);
+    if (g) {
+      for (const m of g.members) this.sol.set(m, list.filter((i) => i.defId === m));
+      return;
+    }
     this.sol.set(defId, list);
   }
   filter(defId, pred) {
     const list = this.get(defId).filter(pred);
-    this.sol.set(defId, list);
+    this.set(defId, list);
     return list.length > 0;
+  }
+  /**
+   * Make `inst` the instance expressions mean while a condition tests it or an action runs on it. When the
+   * line belongs to an object group, the instance also stands for its own object. Returns an undo function.
+   */
+  enter(objectId, inst) {
+    this.current.set(objectId, inst);
+    const alias = inst.defId !== objectId && !this.current.has(inst.defId);
+    if (alias) this.current.set(inst.defId, inst);
+    return alias;
+  }
+  leave(objectId, inst, alias) {
+    this.current.delete(objectId);
+    if (alias) this.current.delete(inst.defId);
   }
   /** Objects created by one action become the selection for the actions after it. */
   noteCreated(defId, inst, actionId) {
@@ -93,7 +123,8 @@ let instanceSerial = 0;
 export class Runtime {
   /**
    * @param {object} project Eventide project document
-   * @param {object} opts { registry, seed, hooks: { sound, stopSounds, end, frameChanged, log } }
+   * @param {object} opts { registry, seed, gamepads: () => pads (defaults to navigator.getGamepads),
+   *   hooks: { sound, stopSounds, end, frameChanged, log } }
    */
   constructor(project, opts = {}) {
     this.project = project;
@@ -101,6 +132,7 @@ export class Runtime {
     this.rng = makeRng(opts.seed ?? (Date.now() & 0xffffffff));
     this.hooks = opts.hooks || {};
     this.input = new InputState();
+    if (opts.gamepads) this.input.gamepads.source = opts.gamepads; // tests pass a mock of navigator.getGamepads
     this.images = opts.images || new Map(); // image id -> drawable (player fills this)
     this.masks = opts.masks || new Map(); // image id -> { w, h, data: Uint8Array } for fine collisions
     this.fps = project.settings.fps || 60;
@@ -187,6 +219,7 @@ export class Runtime {
     this.input.endTick();
     this.defsByName = new Map();
     for (const o of Object.values(this.project.objects)) this.defsByName.set(o.name.toLowerCase(), o);
+    this.buildObjectGroups();
     this.scanEvents(this.frame.events);
     for (const fi of this.frame.instances) {
       const def = this.project.objects[fi.objectId];
@@ -241,20 +274,76 @@ export class Runtime {
 
   // ---------------------------------------------------------------- instances
 
+  /** A real object definition by id or name (never an object group: use refTarget for "object or group"). */
   defByRef(ref) {
     if (!ref) return null;
-    if (typeof ref === 'object') return ref;
+    if (typeof ref === 'object') return ref.isGroup ? null : ref;
     return this.project.objects[ref] || this.defsByName.get(String(ref).toLowerCase()) || null;
+  }
+
+  // ---------------------------------------------------------------- object groups
+  // An object group ("qualifier") is a name for several objects at once. Events refer to it by its id (og_...)
+  // wherever they would name an object; expressions use its name. Membership lives on each object (def.groups).
+
+  buildObjectGroups() {
+    this.objectGroups = new Map();
+    this.objectGroupsByName = new Map();
+    for (const g of this.project.objectGroups || []) {
+      if (!g || !g.id) continue;
+      const entry = { id: g.id, name: String(g.name ?? ''), isGroup: true, members: [] };
+      this.objectGroups.set(g.id, entry);
+      this.objectGroupsByName.set(entry.name.toLowerCase(), entry);
+    }
+    for (const o of Object.values(this.project.objects)) {
+      for (const gid of o.groups || []) {
+        const g = this.objectGroups.get(gid);
+        if (g && !g.members.includes(o.id)) g.members.push(o.id);
+      }
+    }
+  }
+
+  /** The object group with this id, or null (also null for ordinary objects). */
+  objectGroup(id) {
+    return (this.objectGroups && typeof id === 'string' && this.objectGroups.get(id)) || null;
+  }
+
+  /** The object ids an event line's object stands for: the members of a group, or the object itself. */
+  memberIds(id) {
+    const g = this.objectGroup(id);
+    return g ? g.members : [id];
+  }
+
+  /** An object or an object group, by id or name. Objects win when a group has the same name. */
+  refTarget(ref) {
+    if (!ref) return null;
+    if (typeof ref === 'object') return ref;
+    const def = this.project.objects[ref] || this.objectGroup(ref);
+    if (def) return def;
+    const low = String(ref).toLowerCase();
+    const byName = (this.defsByName && this.defsByName.get(low)) || (this.objectGroupsByName && this.objectGroupsByName.get(low));
+    if (byName) return byName;
+    const m = /^group:\s*(.+)$/.exec(low);
+    return (m && this.objectGroupsByName && this.objectGroupsByName.get(m[1].trim())) || null;
   }
 
   /** Log (once) that an expression or action named an object that doesn't exist, with a likely match. */
   missingObject(ref) {
-    const names = Object.values(this.project.objects).map((o) => o.name);
+    const names = [...Object.values(this.project.objects).map((o) => o.name), ...(this.objectGroups ? [...this.objectGroups.values()].map((g) => g.name) : [])];
     const near = closestName(ref, names);
     this.error(`There is no object called "${ref}"${near ? `. Did you mean "${near}"?` : ''}`);
   }
 
+  /** Live instances of an object, or of every member of an object group. */
   instancesOf(defId) {
+    const g = this.objectGroup(defId);
+    if (g) {
+      const out = [];
+      for (const m of g.members) {
+        const list = this.byDef.get(m);
+        if (list) for (const i of list) if (!i.dead) out.push(i);
+      }
+      return out;
+    }
     const list = this.byDef.get(defId);
     return list ? list.filter((i) => !i.dead) : [];
   }
@@ -469,15 +558,35 @@ export class Runtime {
     if (fn) throw new Error(`${fn.name} needs brackets: ${fn.name}(${fn.args || ''})`);
     const known = [...[...this.globals.values()].map((g) => g.name), ...[...this.registry.expressions.values()].filter((e) => e.noArgs).map((e) => e.name)];
     const near = closestName(name, known);
-    throw new Error(`Unknown name ${name}${near ? `. Did you mean ${near}?` : ''}${this.defsByName && this.defsByName.has(low) ? `. To use the object, write X("${name}"), Value("${name}", "A") and so on` : ''}`);
+    const isObject = (this.defsByName && this.defsByName.has(low)) || (this.objectGroupsByName && this.objectGroupsByName.has(low));
+    throw new Error(`Unknown name ${name}${near ? `. Did you mean ${near}?` : ''}${isObject ? `. To use the object, write X("${name}"), Value("${name}", "A") and so on` : ''}`);
   }
 
-  /** The instance an expression like X("Player") means right now. */
+  /**
+   * The instance an expression like X("Player") means right now. For an object group: the instance the
+   * current condition or action is working on, else the first picked member, else the first live member.
+   */
   refInstance(ctx, ref) {
-    const def = this.defByRef(ref);
+    const def = this.refTarget(ref);
     if (!def) {
       if (ref && typeof ref === 'string') this.missingObject(ref);
       return null;
+    }
+    if (def.isGroup) {
+      if (ctx) {
+        const cur = ctx.current.get(def.id);
+        if (cur && !cur.dead) return cur;
+        for (const m of def.members) {
+          const c = ctx.current.get(m);
+          if (c && !c.dead) return c;
+        }
+        for (const m of def.members) {
+          const sel = ctx.sol.get(m);
+          const live = sel && sel.find((i) => !i.dead);
+          if (live) return live;
+        }
+      }
+      return this.instancesOf(def.id)[0] || null;
     }
     if (ctx) {
       const cur = ctx.current.get(def.id);
@@ -530,6 +639,7 @@ export class Runtime {
   /** Advance one fixed tick. */
   step() {
     if (this.ended || this.paused) return;
+    this.input.gamepads.poll(); // once per tick, so pressed/released edges line up with the events
     if (this.pendingFrame !== null && this.pendingFrame !== undefined) {
       const idx = this.pendingFrame;
       this.pendingFrame = null;
@@ -782,10 +892,12 @@ export class Runtime {
       if (def.select) return def.select(this, ctx, cond, p, neg);
       if (def.test) {
         return ctx.filter(cond.objectId, (inst) => {
-          ctx.current.set(cond.objectId, inst);
-          const r = !!def.test(this, inst, p, ctx, cond);
-          ctx.current.delete(cond.objectId);
-          return r !== neg;
+          const alias = ctx.enter(cond.objectId, inst);
+          try {
+            return !!def.test(this, inst, p, ctx, cond) !== neg;
+          } finally {
+            ctx.leave(cond.objectId, inst, alias);
+          }
         });
       }
       if (def.eval) return !!def.eval(this, ctx, cond, p) !== neg;
@@ -808,10 +920,13 @@ export class Runtime {
       } else if (def.apply) {
         for (const inst of ctx.get(act.objectId)) {
           if (inst.dead && act.code !== 'destroy') continue;
-          ctx.current.set(act.objectId, inst);
-          def.apply(this, inst, p, ctx, act);
+          const alias = ctx.enter(act.objectId, inst);
+          try {
+            def.apply(this, inst, p, ctx, act);
+          } finally {
+            ctx.leave(act.objectId, inst, alias);
+          }
         }
-        ctx.current.delete(act.objectId);
       }
     } catch (e) {
       this.error(`Action "${def.name}": ${e.message}`);

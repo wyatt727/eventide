@@ -5,7 +5,8 @@ import { promptDialog, openDialog } from '../ui/dialogs.js';
 import { h } from '../dom.js';
 import { registry, newEvent, newCondition, newAction, newGroup, newComment } from '../../runtime/index.js';
 import { uid, deepClone, walkEvents } from '../../runtime/util.js';
-import { pickTarget, pickCondition, pickAction } from './pickers.js';
+import { pickTarget, pickCondition, pickAction, defFitsTarget } from './pickers.js';
+import { isGroupRef } from '../object-groups.js';
 import { editParams } from './params.js';
 import { targetName } from './describe.js';
 
@@ -362,7 +363,10 @@ export function pasteAction(eventId, objectId = null) {
     const def = registry.actions.get(a.code);
     const src = app.project.objects[a.objectId];
     const dst = app.project.objects[objectId];
-    if (!def || !dst || (src && src.type !== dst.type && !registry.appliesTo(def, dst.type))) {
+    // Moving to or from an object group: the action must fit every object of the group.
+    const viaGroup = isGroupRef(app.project, objectId) || isGroupRef(app.project, a.objectId);
+    const fits = viaGroup ? !!def && defFitsTarget(def, objectId) : !!def && !!dst && !(src && src.type !== dst.type && !registry.appliesTo(def, dst.type));
+    if (!fits) {
       app.status('That action does not fit this object', 'warn');
       return false;
     }

@@ -3,6 +3,7 @@
 import { registry, SYSTEM_TARGETS } from '../../runtime/index.js';
 import { walkEvents } from '../../runtime/util.js';
 import { keyLabel } from '../ui/widgets.js';
+import { GROUP_KIND, getObjectGroup, groupLabel, groupOwner } from '../object-groups.js';
 
 const SYSTEM_BY_ID = new Map(SYSTEM_TARGETS.map((t) => [t.id, t]));
 export const BACKDROP_REF = '#backdrop';
@@ -10,19 +11,27 @@ export const BACKDROP_REF = '#backdrop';
 const DIR_NAMES = { 0: 'right', 4: 'up-right', 8: 'up', 12: 'up-left', 16: 'left', 20: 'down-left', 24: 'down', 28: 'down-right' };
 const OP_TEXT = { '=': '=', '==': '=', '!=': '≠', '<>': '≠', '<': '<', '<=': '≤', '>': '>', '>=': '≥' };
 
-/** Name of an event target: a system target ("Timer") or an object ("Hero"). */
+/** Name of an event target: a system target ("Timer"), an object ("Hero") or an object group ("Group: Enemies"). */
 export function targetName(project, objectId) {
   const sys = SYSTEM_BY_ID.get(objectId);
   if (sys) return sys.name;
   const def = project && project.objects[objectId];
-  return def ? def.name : '(missing object)';
+  if (def) return def.name;
+  const g = project && getObjectGroup(project, objectId);
+  return g ? groupLabel(g) : '(missing object)';
 }
 
-/** The registry "type or target" a condition/action list is filtered by. */
+/** The registry "type or target" a condition/action list is filtered by (GROUP_KIND for an object group). */
 export function targetKind(project, objectId) {
   if (SYSTEM_BY_ID.has(objectId)) return objectId;
   const def = project && project.objects[objectId];
-  return def ? def.type : null;
+  if (def) return def.type;
+  return project && getObjectGroup(project, objectId) ? GROUP_KIND : null;
+}
+
+/** The object a condition/action belongs to, for value names and the like (a stand-in for a group). */
+export function lineOwner(project, objectId) {
+  return (project && project.objects[objectId]) || (project && groupOwner(project, objectId)) || null;
 }
 
 export function isSystemTarget(id) {
@@ -46,6 +55,8 @@ function objectRefName(project, ref) {
   if (ref === BACKDROP_REF) return 'backdrop obstacles';
   const def = project.objects[ref];
   if (def) return def.name;
+  const g = getObjectGroup(project, ref);
+  if (g) return groupLabel(g);
   // Old or hand-written projects may name the object instead of using its id.
   const low = String(ref).toLowerCase();
   const byName = Object.values(project.objects).find((o) => o.name.toLowerCase() === low);
@@ -129,7 +140,7 @@ export function paramText(project, param, value, owner = null) {
 }
 
 function fillTemplate(project, def, item) {
-  const owner = project.objects[item.objectId] || null;
+  const owner = lineOwner(project, item.objectId);
   const params = item.params || {};
   const byKey = new Map((def.params || []).map((p) => [p.key, p]));
   const tpl = def.text || def.name || def.code;

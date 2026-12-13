@@ -373,8 +373,9 @@ async function main() {
       document.querySelector('.help-dlg [data-topic="about"]').click();
       return document.querySelector('.help-dlg .help-body').innerText;
     });
-    check('About says 1.3', /Eventide 1\.3/.test(aboutText), aboutText.slice(0, 40));
-    check('What\'s new lists the 1.3 changes first', newsText.indexOf('What\'s new in 1.3') === 0 && /Event templates/.test(newsText) && /Box select/.test(newsText) && /Lasso/.test(newsText), newsText.slice(0, 40));
+    check('About says 1.4', /Eventide 1\.4/.test(aboutText), aboutText.slice(0, 40));
+    check('What\'s new lists the 1.4 changes first', newsText.indexOf('What\'s new in 1.4') === 0 && /Object groups/.test(newsText) && /Gamepad/.test(newsText) && /Steam Deck/.test(newsText), newsText.slice(0, 40));
+    check('What\'s new still lists the 1.3 changes', /What's new in 1\.3/.test(newsText) && /Event templates/.test(newsText) && /Box select/.test(newsText) && /Lasso/.test(newsText));
     check('What\'s new still lists the 1.2 changes', /What's new in 1\.2/.test(newsText) && /Keep proportions/.test(newsText) && /canvas size/i.test(newsText));
     await np.keyboard.press('Escape');
     await np.waitForFunction(() => !document.querySelector('.help-dlg'), null, { timeout: 3000 }).catch(() => {});
@@ -644,7 +645,7 @@ async function main() {
     check('the Templates menu offers insert, save and the library', /Insert template/.test(menuText) && /Save (selected rows )?as template/.test(menuText) && /Template library/.test(menuText), menuText.slice(0, 120));
     await tp.click('.menu .menu-item:has(.menu-label:text-is("Insert template..."))');
     await tp.waitForSelector('.choose-item', { timeout: 3000 });
-    await tp.evaluate(() => [...document.querySelectorAll('.choose-item')].find((el) => /8-direction/.test(el.textContent)).click());
+    await tp.evaluate(() => [...document.querySelectorAll('.choose-item')].find((el) => /8-direction movement \(static object\)/.test(el.textContent)).click());
     await tp.waitForSelector('.tpl-insert-dlg select[data-role="r1"]', { timeout: 3000 });
     const roleDefault = await tp.$eval('.tpl-insert-dlg select[data-role="r1"]', (el) => el.value);
     check('a new project has no Player, so the role makes a new static Active', roleDefault === '__new__', roleDefault);
@@ -870,6 +871,123 @@ async function main() {
     const n2 = pic2 ? pic2.join('').split('').filter((ch) => ch === '#').length : 0;
     check('Ctrl+V pastes into another picture (across frames), and Drop puts it down', pasteOk && pasted2.state === 'floating' && pasted2.tool && n2 >= 10 && pic2[4][8] === '#', JSON.stringify({ pasteOk, pasted2, n2 }));
     await sp.close();
+
+    // ---------------------------------------------------------------- 1.4: object groups and gamepads
+    const gq = await ctx.newPage();
+    watch(gq, 'v1.4');
+    // A mocked navigator.getGamepads: the page sees whatever window.__smokePads holds.
+    await gq.addInitScript(() => {
+      window.__smokePads = [];
+      window.__smokePad = (axes = [0, 0, 0, 0], down = []) => ({
+        index: 0, id: 'Smoke Pad (STANDARD GAMEPAD Vendor: 045e Product: 02fd)', mapping: 'standard', connected: true, timestamp: 0, axes,
+        buttons: Array.from({ length: 17 }, (_, i) => ({ pressed: down.includes(i), touched: down.includes(i), value: down.includes(i) ? 1 : 0 })),
+      });
+      Object.defineProperty(Navigator.prototype, 'getGamepads', { configurable: true, value: () => window.__smokePads });
+    });
+    await gq.goto(process.env.EVENTIDE_URL || `${base}/eventide/`);
+    await gq.waitForFunction(() => window.__eventideReady === true, null, { timeout: 15000 });
+    await gq.waitForSelector('.start-dlg [data-start="new"]', { timeout: 5000 });
+    await gq.click('.start-dlg [data-start="new"]');
+    await gq.waitForFunction(() => window.Eventide.app.project && !document.querySelector('.start-dlg'), null, { timeout: 10000 });
+    const og = await gq.evaluate(async () => {
+      const { app } = window.Eventide;
+      const bat = app.call('createObject', 'active', { name: 'Bat' });
+      const slime = app.call('createObject', 'active', { name: 'Slime' });
+      const hero = app.call('createObject', 'active', { name: 'Hero' });
+      const gid = await app.call('newObjectGroup', { name: 'Enemies', addObjectId: bat });
+      app.call('setObjectGroupMember', slime, gid, true);
+      // Hero sits on the bat; the slime is far away. "Hero overlaps Group: Enemies" -> "Destroy Group: Enemies".
+      app.commit('smoke: place and add events', (p) => {
+        const f = p.frames[app.frameIndex ?? 0] || p.frames[0];
+        const ins = (objectId, x, y) => f.instances.push({ id: `ins_smoke_${objectId}`, objectId, x, y, layer: 0 });
+        ins(hero, 100, 100);
+        ins(bat, 104, 100);
+        ins(slime, 400, 300);
+        f.events.push({ type: 'event', id: 'ev_smoke_og', enabled: true,
+          conditions: [{ id: 'c_smoke_og', objectId: hero, code: 'overlaps', params: { other: gid }, negate: false }],
+          actions: [{ id: 'a_smoke_og', objectId: gid, code: 'destroy', params: {} }] });
+      });
+      app.select({ kind: 'object', objectId: bat, instances: [] });
+      return { gid, bat, slime, groups: app.project.objectGroups.map((g) => g.name), batIn: app.project.objects[bat].groups, slimeIn: app.project.objects[slime].groups };
+    });
+    check('Object groups: a group made in the editor holds two kinds of object', og.groups.join() === 'Enemies' && og.batIn.includes(og.gid) && og.slimeIn.includes(og.gid), JSON.stringify(og));
+    await gq.waitForTimeout(150);
+    const chips = await gq.$$eval('.og-chip', (els) => els.map((e) => e.textContent));
+    check('the Properties panel shows the object\'s groups as chips', chips.some((t) => /Enemies/.test(t)), chips.join(' | '));
+    await gq.evaluate(() => window.Eventide.app.call('manageObjectGroups'));
+    await gq.waitForSelector('.og-dlg .og-row', { timeout: 3000 });
+    const ogDlg = await gq.$$eval('.og-dlg .og-row', (rows) => rows.map((r) => ({ name: r.querySelector('.og-name').value, summary: r.querySelector('.og-summary').textContent })));
+    check('Project > Object groups... lists the group, its objects and its events', ogDlg.length === 1 && ogDlg[0].name === 'Enemies' && /Bat/.test(ogDlg[0].summary) && /Slime/.test(ogDlg[0].summary) && /1 event/.test(ogDlg[0].summary), JSON.stringify(ogDlg));
+    await gq.keyboard.press('Escape');
+    await gq.waitForTimeout(80);
+    await gq.evaluate(() => window.Eventide.app.setView('events'));
+    await gq.waitForTimeout(200);
+    const heads = await gq.$$eval('.evg-colhead', (els) => els.map((e) => e.dataset.name || e.textContent.trim()).filter(Boolean));
+    const rowText = await gq.evaluate(() => (document.querySelector('.view-events') || document.body).innerText);
+    check('the event grid has a Gamepad column and a "Group: Enemies" column', heads.includes('Gamepad') && heads.some((h) => /Group: Enemies/.test(h)), heads.join(' | '));
+    check('the group event reads "Hero is overlapping Group: Enemies"', /Hero is overlapping Group: Enemies/.test(rowText), rowText.slice(0, 200));
+    await gq.keyboard.press('F7');
+    await gq.waitForSelector('.preview-dlg[data-running="1"]', { timeout: 10000 });
+    await gq.waitForTimeout(300);
+    const ran = await gq.evaluate(() => {
+      const rt = window.__eventidePlayer.rt;
+      const n = (name) => rt.instances.filter((i) => i.def.name === name && !i.dead).length;
+      return { bat: n('Bat'), slime: n('Slime'), hero: n('Hero'), errors: window.__eventidePlayer.logs.filter((l) => (l.level || l[0]) === 'error').length };
+    });
+    check('running it destroys only the enemy the Hero touched', ran.bat === 0 && ran.slime === 1 && ran.hero === 1 && ran.errors === 0, JSON.stringify(ran));
+    await gq.evaluate(() => window.Eventide.app.call('closePreview'));
+    await gq.waitForTimeout(100);
+    const helpMenu = await gq.evaluate(() => [...window.Eventide.app.commands.values()].some((c) => c.id === 'gamepadTester'));
+    await gq.evaluate(() => window.Eventide.app.call('openGamepadTester'));
+    await gq.waitForSelector('.gp-dlg .gp-hint', { timeout: 3000 });
+    const hint = await gq.$eval('.gp-dlg .gp-hint', (el) => ({ text: el.textContent, shown: !el.hidden }));
+    check('the gamepad tester asks to press a button while no pad is seen', helpMenu && hint.shown && /Press any button on your controller/.test(hint.text), JSON.stringify(hint));
+    await gq.evaluate(() => { window.__smokePads = [window.__smokePad([0.9, 0, 0, 0], [0])]; });
+    await gq.waitForSelector('.gp-dlg .gp-card[data-pad="1"]', { timeout: 3000 });
+    await gq.waitForTimeout(100);
+    const card = await gq.evaluate(() => ({
+      name: document.querySelector('.gp-card .gp-id').textContent,
+      down: [...document.querySelectorAll('.gp-card .gp-btn.down .gp-btn-name')].map((e) => e.textContent),
+      hint: document.querySelector('.gp-dlg .gp-hint').hidden,
+      stick: document.querySelector('.gp-card .gp-stick-box .gp-num').textContent,
+    }));
+    check('the tester shows a pad live: its name, the button held and the stick', card.name === 'Smoke Pad' && card.down.join() === 'A' && card.hint && /X 0\.87/.test(card.stick), JSON.stringify(card));
+    await gq.evaluate(() => { window.__smokePads = []; });
+    await gq.keyboard.press('Escape');
+    await gq.waitForTimeout(80);
+    // the keys + gamepad example: insert it, run, push the stick
+    await gq.click('.view-toolbar [data-action="templates"]');
+    await gq.waitForSelector('.menu[role="menu"]', { timeout: 3000 });
+    await gq.click('.menu .menu-item:has(.menu-label:text-is("Insert template..."))');
+    await gq.waitForSelector('.choose-item', { timeout: 3000 });
+    const examples = await gq.$$eval('.choose-item', (els) => els.map((e) => e.textContent));
+    check('the template library has the keys + gamepad example', examples.some((t) => /keys \+ gamepad/.test(t)), examples.join(' | ').slice(0, 200));
+    await gq.evaluate(() => [...document.querySelectorAll('.choose-item')].find((el) => /keys \+ gamepad/.test(el.textContent)).click());
+    await gq.waitForSelector('.tpl-insert-dlg select[data-role="r1"]', { timeout: 3000 });
+    await gq.click('.tpl-insert-dlg [data-id="insert"]');
+    await gq.waitForFunction(() => !document.querySelector('.tpl-insert-dlg'), null, { timeout: 3000 });
+    await gq.waitForTimeout(150);
+    await gq.keyboard.press('F7');
+    await gq.waitForSelector('.preview-dlg[data-running="1"]', { timeout: 10000 });
+    await gq.waitForTimeout(150);
+    const padStart = await gq.evaluate(() => {
+      const pl = window.__eventidePlayer;
+      const i = pl.rt.instances.find((x) => x.def.name === 'Player');
+      return { hint: !!pl.padHint, x: i ? i.x : null };
+    });
+    await gq.evaluate(() => { window.__smokePads = [window.__smokePad([1, 0, 0, 0])]; });
+    await gq.waitForTimeout(400);
+    const padRun = await gq.evaluate(() => {
+      const pl = window.__eventidePlayer;
+      const i = pl.rt.instances.find((x) => x.def.name === 'Player');
+      window.__smokePads = [];
+      return { hint: !!pl.padHint, x: i ? i.x : null, pads: pl.rt.input.gamepads.count(), errors: pl.logs.filter((l) => (l.level || l[0]) === 'error').length };
+    });
+    check('a game that reads gamepads shows the "Press any button" hint until a pad shows up', padStart.hint && !padRun.hint, JSON.stringify({ padStart, padRun }));
+    check('the keys + gamepad example moves the Player with the left stick', padStart.x !== null && padRun.x > padStart.x + 10 && padRun.pads === 1 && padRun.errors === 0, JSON.stringify({ padStart, padRun }));
+    await gq.evaluate(() => window.Eventide.app.call('closePreview'));
+    await gq.waitForTimeout(100);
+    await gq.close();
 
     const errs = consoleErrors.filter(Boolean);
     check('no console errors or failed requests', errs.length === 0, errs.slice(0, 5).join(' | '));

@@ -45,6 +45,7 @@ export function run(p, opts = {}) {
   const sounds = [];
   const rt = new Runtime(p, {
     seed: opts.seed ?? 42,
+    gamepads: opts.gamepads,
     hooks: { log: (l, m) => logs.push([l, m]), sound: (id) => sounds.push(id) },
   });
   rt.logs = logs;

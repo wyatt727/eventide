@@ -3,10 +3,12 @@
 //
 // A template is a copy of the rows with every object they mention turned into a named ROLE
 // ("@role:r1" in objectId and object parameters; expressions keep the role's name, as in X("Player")).
-// Alterable values and texts, flags, globals, frames, sounds and outside groups the rows use are listed
-// next to the rows so inserting can match them by name (or create them) in the target project.
+// Object groups the rows use become group roles the same way ("@ogroup:og1"; expressions keep the group's
+// name, as in Count("Enemies")). Alterable values and texts, flags, globals, frames, sounds and outside event
+// groups the rows use are listed next to the rows so inserting can match them by name (or create them).
 import {
   registry, SYSTEM_TARGET_IDS, newObjectDef, newFrame, newSoundAsset, newGroup, newComment, newEvent, newCondition, newAction,
+  newObjectGroup, OBJECT_GROUP_COLORS,
 } from '../../runtime/index.js';
 import { tokenize } from '../../runtime/expr.js';
 import { uid, deepClone, walkEvents, closestName, LETTERS } from '../../runtime/util.js';
@@ -20,6 +22,7 @@ const ROLE = '@role:';
 const FRAME = '@frame:';
 const SOUND = '@sound:';
 const GROUP = '@group:';
+const OGROUP = '@ogroup:';
 const BACKDROP_REF = '#backdrop';
 
 const OBJECT_PARAMS = new Set(['object', 'collider', 'objectOptional']);
@@ -29,6 +32,10 @@ const FLAG_CODES = new Set(['flag_is_on', 'flag_on', 'flag_off', 'flag_toggle'])
 export const roleRef = (key) => `${ROLE}${key}`;
 export const isRoleRef = (v) => typeof v === 'string' && v.startsWith(ROLE);
 const roleKeyOf = (v) => (isRoleRef(v) ? v.slice(ROLE.length) : null);
+export const objectGroupRef = (key) => `${OGROUP}${key}`;
+export const isObjectGroupRef = (v) => typeof v === 'string' && v.startsWith(OGROUP);
+const ogKeyOf = (v) => (isObjectGroupRef(v) ? v.slice(OGROUP.length) : null);
+const GROUP_PREFIX = /^group:\s*/i;
 
 // ---------------------------------------------------------------- expressions
 /** Where a quoted text token ends (one past its closing quote). */
@@ -179,6 +186,19 @@ function findObjectByName(project, name) {
   return Object.values(project.objects).find((o) => String(o.name).toLowerCase() === low) || null;
 }
 
+function objectGroupsOf(project) {
+  return (project && Array.isArray(project.objectGroups) && project.objectGroups) || [];
+}
+
+/** An object group by name ("Enemies" or "Group: Enemies"); objects with that name win, as at runtime. */
+function findObjectGroupByName(project, name) {
+  const n = String(name ?? '').trim();
+  if (!n || findObjectByName(project, n)) return null;
+  const low = n.toLowerCase();
+  const plain = n.replace(GROUP_PREFIX, '').toLowerCase();
+  return objectGroupsOf(project).find((g) => String(g.name).toLowerCase() === low) || objectGroupsOf(project).find((g) => String(g.name).toLowerCase() === plain) || null;
+}
+
 function findGroupAnywhere(project, id) {
   for (const f of project.frames || []) {
     let found = null;
@@ -206,6 +226,17 @@ export function captureTemplate(project, items, { name = '', description = '' } 
     return roles.get(objectId);
   };
   const isObject = (v) => typeof v === 'string' && !!project.objects[v];
+  const ogroups = new Map(); // object group id -> group role
+  const groupById = (v) => (typeof v === 'string' && objectGroupsOf(project).find((g) => g.id === v)) || null;
+  const ogOf = (g) => {
+    if (!ogroups.has(g.id)) {
+      const entry = { key: `og${ogroups.size + 1}`, name: g.name, members: [] };
+      if (g.color) entry.color = g.color;
+      if (g.icon) entry.icon = g.icon;
+      ogroups.set(g.id, entry);
+    }
+    return ogroups.get(g.id);
+  };
   const addValue = (objectId, ref, text) => {
     const def = project.objects[objectId];
     if (!def) return;
@@ -249,6 +280,10 @@ export function captureTemplate(project, items, { name = '', description = '' } 
       if (ref.kind === 'object') {
         const def = findObjectByName(project, ref.name);
         if (def) roleOf(def.id);
+        else {
+          const g = findObjectGroupByName(project, ref.name);
+          if (g) ogOf(g);
+        }
       } else if (ref.kind === 'letter') {
         const def = findObjectByName(project, ref.object);
         if (def) addValue(def.id, ref.letter, ref.text);
@@ -268,14 +303,18 @@ export function captureTemplate(project, items, { name = '', description = '' } 
   forEachLine(list, (line, kind, def) => {
     const owner = project.objects[line.objectId] ? line.objectId : null;
     if (owner) line.objectId = roleRef(roleOf(owner).key);
+    else if (groupById(line.objectId)) line.objectId = objectGroupRef(ogOf(groupById(line.objectId)).key);
     for (const { key, def: pdef } of paramDefs(line, def)) {
       const v = line.params[key];
       const type = pdef ? pdef.type : null;
       if (OBJECT_PARAMS.has(type) || (!type && isObject(v))) {
         if (isObject(v)) line.params[key] = roleRef(roleOf(v).key);
+        else if (groupById(v)) line.params[key] = objectGroupRef(ogOf(groupById(v)).key);
         else if (typeof v === 'string' && v && v !== BACKDROP_REF) {
           const d = findObjectByName(project, v);
+          const g = d ? null : findObjectGroupByName(project, v);
           if (d) line.params[key] = roleRef(roleOf(d.id).key);
+          else if (g) line.params[key] = objectGroupRef(ogOf(g).key);
         }
       } else if (type === 'letter' || type === 'sletter') {
         if (owner) addValue(owner, v ?? pdef.default, type === 'sletter');
@@ -313,6 +352,13 @@ export function captureTemplate(project, items, { name = '', description = '' } 
     }
   });
 
+  // Which roles were in each group, so inserting can put the objects it makes into the group too.
+  for (const [gid, entry] of ogroups) {
+    for (const [objectId, role] of roles) {
+      const def = project.objects[objectId];
+      if (def && Array.isArray(def.groups) && def.groups.includes(gid)) entry.members.push(role.key);
+    }
+  }
   const now = new Date().toISOString();
   const roleList = [...roles.values()];
   for (const r of roleList) {
@@ -333,6 +379,7 @@ export function captureTemplate(project, items, { name = '', description = '' } 
     frames,
     sounds,
     groupRefs,
+    objectGroups: [...ogroups.values()],
     events: list,
   };
 }
@@ -377,6 +424,30 @@ export function roleUsage(template, key) {
   return lines;
 }
 
+/** How many lines use an object group role (as their object, a parameter or by name in an expression). */
+export function objectGroupRoleUsage(template, key) {
+  const ref = objectGroupRef(key);
+  const og = (template.objectGroups || []).find((g) => g.key === key);
+  const names = og ? [og.name.toLowerCase(), `group: ${og.name.toLowerCase()}`] : [];
+  let n = 0;
+  forEachLine(template.events, (line, kind, def) => {
+    let uses = line.objectId === ref || Object.values(line.params || {}).some((v) => v === ref);
+    if (!uses && names.length) {
+      for (const { key: k, def: pdef } of paramDefs(line, def)) {
+        const v = line.params[k];
+        const type = pdef ? pdef.type : null;
+        if (typeof v !== 'string' || !(EXPR_PARAMS.has(type) || (!type && v.includes('(')))) continue;
+        visitExpression(v, (r) => {
+          if (r.kind === 'object' && names.includes(String(r.name).trim().toLowerCase())) uses = true;
+          return undefined;
+        });
+      }
+    }
+    if (uses) n++;
+  });
+  return n;
+}
+
 /** Names of lines that don't work on an object of `type` (empty when everything fits). */
 export function incompatibleLines(template, key, type) {
   const bad = new Set();
@@ -394,7 +465,7 @@ export function templateStats(template) {
     else if (it.type === 'group') groups++;
     else if (it.type === 'comment') comments++;
   });
-  return { events, groups, comments, roles: template.roles.length };
+  return { events, groups, comments, roles: template.roles.length, objectGroups: (template.objectGroups || []).length };
 }
 
 // ---------------------------------------------------------------- validation and files
@@ -420,6 +491,7 @@ export function normalizeTemplate(t) {
     frames: [],
     sounds: [],
     groupRefs: [],
+    objectGroups: [],
     events: t.events,
   };
   if (t.example) out.example = str(t.example);
@@ -444,6 +516,13 @@ export function normalizeTemplate(t) {
     return s;
   });
   out.groupRefs = (Array.isArray(t.groupRefs) ? t.groupRefs : []).filter((x) => x && x.key).map((x) => ({ key: str(x.key), name: str(x.name, x.key) }));
+  const roleKeys = new Set(out.roles.map((r) => r.key));
+  out.objectGroups = (Array.isArray(t.objectGroups) ? t.objectGroups : []).filter((x) => x && x.key).map((x) => {
+    const g = { key: str(x.key), name: str(x.name, x.key).replace(/"/g, '').trim() || str(x.key), members: (Array.isArray(x.members) ? x.members : []).map((m) => str(m)).filter((m) => roleKeys.has(m)) };
+    if (typeof x.color === 'string' && /^#[0-9a-f]{6}$/i.test(x.color)) g.color = x.color;
+    if (typeof x.icon === 'string' && x.icon.trim()) g.icon = Array.from(x.icon.trim()).slice(0, 2).join('');
+    return g;
+  });
   // Rows: fill in anything missing the same way project loading does.
   walkEvents(out.events, (item) => {
     item.id = item.id || uid('ev');
@@ -505,10 +584,20 @@ export function readTemplateFile(text) {
 /**
  * Default choices for inserting `template` into `project`:
  * { roles: { r1: { objectId } | { create: true, name } }, frames: { f1: frameId | '' (new) },
- *   sounds: { s1: soundId | '' }, groups: { g1: groupId | '' } }
+ *   sounds: { s1: soundId | '' }, groups: { g1: groupId | '' },
+ *   objectGroups: { og1: { groupId } | { create: true, name } } }
  */
 export function planInsert(template, project) {
-  const plan = { roles: {}, frames: {}, sounds: {}, groups: {} };
+  const plan = { roles: {}, frames: {}, sounds: {}, groups: {}, objectGroups: {} };
+  const takenGroups = new Set();
+  for (const og of template.objectGroups || []) {
+    const low = og.name.toLowerCase();
+    const m = objectGroupsOf(project).find((g) => !takenGroups.has(g.id) && String(g.name).toLowerCase() === low);
+    if (m) {
+      takenGroups.add(m.id);
+      plan.objectGroups[og.key] = { groupId: m.id };
+    } else plan.objectGroups[og.key] = { create: true, name: og.name };
+  }
   const objects = Object.values(project.objects);
   const taken = new Set();
   const fits = (role, def) => !incompatibleLines(template, role.key, def.type).length;
@@ -600,7 +689,8 @@ function locate(items, id, parent = null) {
  *   afterId      put the new group right after this row (else at the end of the frame's events)
  *   place        { x, y, layer } to place one copy of each newly made object there (else nothing is placed)
  *   onCreate(def) called for each new object definition before it is added (to give it a picture)
- * Returns { group, created: [def], createdGlobals: [name], createdFrames: [frame], createdSounds: [sound], notes: [text] }
+ * Returns { group, created: [def], createdGlobals: [name], createdFrames: [frame], createdSounds: [sound],
+ *   createdObjectGroups: [group], notes: [text] }
  */
 export function applyTemplate(project, frame, template, plan = planInsert(template, project), opts = {}) {
   const t = normalizeTemplate(deepClone(template));
@@ -608,7 +698,8 @@ export function applyTemplate(project, frame, template, plan = planInsert(templa
   const created = [];
   // Roles -> objects.
   const roleObj = new Map();
-  const names = new Set(Object.values(project.objects).map((o) => o.name));
+  // Objects and object groups share one name space.
+  const names = new Set([...Object.values(project.objects).map((o) => o.name), ...objectGroupsOf(project).map((g) => g.name)]);
   for (const role of t.roles) {
     const choice = (plan.roles && plan.roles[role.key]) || { create: true, name: role.name };
     let def = choice.objectId ? project.objects[choice.objectId] : null;
@@ -623,6 +714,40 @@ export function applyTemplate(project, frame, template, plan = planInsert(templa
     }
     roleObj.set(role.key, def);
   }
+  // Object group roles -> groups: the chosen one, else a new group. Objects this insert made join the groups
+  // their role was in; when the group is new, the chosen existing objects join it too.
+  const createdObjectGroups = [];
+  const ogMap = new Map(); // key -> group
+  for (const og of t.objectGroups) {
+    const choice = (plan.objectGroups && plan.objectGroups[og.key]) || { create: true, name: og.name };
+    let g = choice.groupId ? objectGroupsOf(project).find((x) => x.id === choice.groupId) : null;
+    const isNew = !g;
+    if (!g) {
+      const want = String(choice.name || og.name).replace(/"/g, '').trim() || og.name;
+      const used = new Set(objectGroupsOf(project).map((x) => String(x.color || '').toLowerCase()));
+      g = newObjectGroup(uniqueName(names, want), og.color || OBJECT_GROUP_COLORS.find((c) => !used.has(c)) || OBJECT_GROUP_COLORS[0]);
+      if (og.icon) g.icon = og.icon;
+      if (!Array.isArray(project.objectGroups)) project.objectGroups = [];
+      project.objectGroups.push(g);
+      names.add(g.name);
+      createdObjectGroups.push(g);
+    }
+    ogMap.set(og.key, g);
+    let joined = 0;
+    for (const rk of og.members) {
+      const def = roleObj.get(rk);
+      if (!def || !(isNew || created.includes(def))) continue;
+      const list = Array.isArray(def.groups) ? def.groups : [];
+      if (!list.includes(g.id)) {
+        def.groups = [...list, g.id];
+        joined++;
+      }
+    }
+    if (isNew && !joined && !Object.values(project.objects).some((o) => Array.isArray(o.groups) && o.groups.includes(g.id))) {
+      notes.push(`The new object group "${g.name}" has no objects yet. Select an object and add it under "Object groups" in Properties.`);
+    }
+  }
+
   // Alterable values and texts: find by name on the target, else make them.
   const letterMaps = new Map(); // role key -> { values: Map(tplRef(lower) -> letter), strings: Map(letter -> letter) }
   for (const role of t.roles) {
@@ -720,18 +845,22 @@ export function applyTemplate(project, frame, template, plan = planInsert(templa
   // Rewrite the rows.
   const events = freshIds(t.events);
   const nameOf = new Map(t.roles.map((r) => [r.name.toLowerCase(), r]));
+  const ogByName = new Map(t.objectGroups.map((g) => [g.name.toLowerCase(), g]));
   const objectRef = (v) => {
     const k = roleKeyOf(v);
-    return k && roleObj.has(k) ? roleObj.get(k).id : v;
+    if (k && roleObj.has(k)) return roleObj.get(k).id;
+    const gk = ogKeyOf(v);
+    if (gk && ogMap.has(gk)) return ogMap.get(gk).id;
+    return v;
   };
   forEachLine(events, (line, kind, def) => {
     const ownerKey = roleKeyOf(line.objectId);
-    if (ownerKey) line.objectId = objectRef(line.objectId);
+    if (ownerKey || ogKeyOf(line.objectId)) line.objectId = objectRef(line.objectId);
     for (const { key, def: pdef } of paramDefs(line, def)) {
       const v = line.params[key];
       if (typeof v !== 'string') continue;
       const type = pdef ? pdef.type : null;
-      if (isRoleRef(v)) line.params[key] = objectRef(v);
+      if (isRoleRef(v) || isObjectGroupRef(v)) line.params[key] = objectRef(v);
       else if (v.startsWith(FRAME)) line.params[key] = frameIds.get(v.slice(FRAME.length)) || '';
       else if (v.startsWith(SOUND)) line.params[key] = soundIds.get(v.slice(SOUND.length)) || '';
       else if (v.startsWith(GROUP)) line.params[key] = groupIds.get(v.slice(GROUP.length)) || '';
@@ -745,7 +874,10 @@ export function applyTemplate(project, frame, template, plan = planInsert(templa
   rewriteExpressions(events, (ref) => {
     if (ref.kind === 'object') {
       const role = nameOf.get(ref.name.toLowerCase());
-      return role ? roleObj.get(role.key).name : undefined;
+      if (role) return roleObj.get(role.key).name;
+      const prefix = GROUP_PREFIX.exec(ref.name);
+      const og = ogByName.get(ref.name.toLowerCase()) || (prefix ? ogByName.get(ref.name.slice(prefix[0].length).toLowerCase()) : null);
+      return og && ogMap.has(og.key) ? `${prefix ? prefix[0] : ''}${ogMap.get(og.key).name}` : undefined;
     }
     if (ref.kind === 'letter') {
       const role = nameOf.get(ref.object.toLowerCase());
@@ -782,51 +914,100 @@ export function applyTemplate(project, frame, template, plan = planInsert(templa
       frame.instances.push(inst);
     });
   }
-  return { group, created, createdGlobals, createdFrames, createdSounds, notes };
+  return { group, created, createdGlobals, createdFrames, createdSounds, createdObjectGroups, notes };
 }
 
-// ---------------------------------------------------------------- the built-in example
+// ---------------------------------------------------------------- the built-in examples
 export const EXAMPLE_ID = 'example-8dir';
+export const EXAMPLE_PAD_ID = 'example-8dir-pad';
 
-/** "Custom 8-direction movement (static object)": arrow keys change X/Y of a static Active by its Speed value. */
-export function exampleTemplate() {
+const EXAMPLE_ROLE = () => [{ key: 'r1', name: 'Player', type: 'active', values: [{ letter: 'A', name: 'Speed', value: 3 }], strings: [], flags: [] }];
+
+function exampleShell(id, name, description, root) {
+  const now = '2026-12-12T00:00:00.000Z';
+  return {
+    format: TEMPLATE_FORMAT,
+    version: TEMPLATE_VERSION,
+    id,
+    example: id,
+    name,
+    description,
+    createdAt: now,
+    updatedAt: now,
+    roles: EXAMPLE_ROLE(),
+    globals: { values: [], strings: [] },
+    frames: [],
+    sounds: [],
+    groupRefs: [],
+    objectGroups: [],
+    events: [root],
+  };
+}
+
+/** The arrow-key rows both examples share. */
+function arrowKeyRows() {
   const P = roleRef('r1');
   const key = (k) => newCondition('input', 'key_down', { key: k });
   const moveX = (sign) => newAction(P, 'set_x', { v: `X("Player") ${sign} Value("Player", "Speed")` });
   const moveY = (sign) => newAction(P, 'set_y', { v: `Y("Player") ${sign} Value("Player", "Speed")` });
   const dir = (d) => newAction(P, 'set_direction', { dir: String(d) });
-  const ev = (conds, acts) => newEvent(conds, acts);
+  return [
+    newEvent([key('ArrowRight')], [moveX('+'), dir(0)]),
+    newEvent([key('ArrowLeft')], [moveX('-'), dir(16)]),
+    newEvent([key('ArrowUp')], [moveY('-'), dir(8)]),
+    newEvent([key('ArrowDown')], [moveY('+'), dir(24)]),
+    Object.assign(newComment('Diagonals: both arrow keys are held, so the two lines above already move it. These only turn it to face the diagonal.'), { color: '#9fd3ff' }),
+    newEvent([key('ArrowRight'), key('ArrowUp')], [dir(4)]),
+    newEvent([key('ArrowLeft'), key('ArrowUp')], [dir(12)]),
+    newEvent([key('ArrowLeft'), key('ArrowDown')], [dir(20)]),
+    newEvent([key('ArrowRight'), key('ArrowDown')], [dir(28)]),
+  ];
+}
+
+/** "Custom 8-direction movement (static object)": arrow keys change X/Y of a static Active by its Speed value. */
+export function exampleTemplate() {
   const root = newGroup('Custom 8-direction movement');
   root.events = [
     Object.assign(newComment('Player is a static object (no built-in movement). Holding an arrow key adds or takes away Speed from its X or Y every frame. Change Speed (alterable value A) to go faster or slower.'), { color: '#9fd3ff' }),
-    ev([key('ArrowRight')], [moveX('+'), dir(0)]),
-    ev([key('ArrowLeft')], [moveX('-'), dir(16)]),
-    ev([key('ArrowUp')], [moveY('-'), dir(8)]),
-    ev([key('ArrowDown')], [moveY('+'), dir(24)]),
-    Object.assign(newComment('Diagonals: both arrow keys are held, so the two lines above already move it. These only turn it to face the diagonal.'), { color: '#9fd3ff' }),
-    ev([key('ArrowRight'), key('ArrowUp')], [dir(4)]),
-    ev([key('ArrowLeft'), key('ArrowUp')], [dir(12)]),
-    ev([key('ArrowLeft'), key('ArrowDown')], [dir(20)]),
-    ev([key('ArrowRight'), key('ArrowDown')], [dir(28)]),
+    ...arrowKeyRows(),
   ];
-  const now = '2026-12-12T00:00:00.000Z';
-  return {
-    format: TEMPLATE_FORMAT,
-    version: TEMPLATE_VERSION,
-    id: EXAMPLE_ID,
-    example: EXAMPLE_ID,
-    name: 'Custom 8-direction movement (static object)',
-    description: 'Moves a static Active with the arrow keys by changing its X and Y. Speed is alterable value A (starts at 3). Diagonals work by holding two keys.',
-    createdAt: now,
-    updatedAt: now,
-    roles: [{ key: 'r1', name: 'Player', type: 'active', values: [{ letter: 'A', name: 'Speed', value: 3 }], strings: [], flags: [] }],
-    globals: { values: [], strings: [] },
-    frames: [],
-    sounds: [],
-    groupRefs: [],
-    events: [root],
-  };
+  return exampleShell(EXAMPLE_ID, 'Custom 8-direction movement (static object)',
+    'Moves a static Active with the arrow keys by changing its X and Y. Speed is alterable value A (starts at 3). Diagonals work by holding two keys.', root);
 }
+
+/**
+ * "Custom 8-direction movement (keys + gamepad)": the same arrow-key rows, plus the left stick or D-pad of any
+ * gamepad. The stick moves by StickX/StickY times Speed, so a gentle push goes slower and diagonals aren't faster.
+ */
+export function examplePadTemplate() {
+  const P = roleRef('r1');
+  const stick = (d) => newCondition('gamepad', 'pad_stick', { pad: '0', stick: 'move', dir: d, dead: '0.25' });
+  const dir = (d) => newAction(P, 'set_direction', { dir: String(d) });
+  const root = newGroup('Custom 8-direction movement (keys + gamepad)');
+  root.events = [
+    Object.assign(newComment('Player is a static object (no built-in movement). The arrow keys, or the left stick or D-pad of any gamepad, move it by Speed (alterable value A) every frame.'), { color: '#9fd3ff' }),
+    ...arrowKeyRows(),
+    Object.assign(newComment('Gamepad: StickX and StickY go from -1 to 1, so a gentle push moves slower. The D-pad counts as a full push. Browsers only see a pad after one of its buttons is pressed.'), { color: '#9fd3ff' }),
+    newEvent([stick('any')], [
+      newAction(P, 'set_x', { v: 'X("Player") + StickX(0, "move") * Value("Player", "Speed")' }),
+      newAction(P, 'set_y', { v: 'Y("Player") + StickY(0, "move") * Value("Player", "Speed")' }),
+    ]),
+    Object.assign(newComment('Facing: "right" also counts up-right and down-right, so the straight directions come first and the diagonals after them win.'), { color: '#9fd3ff' }),
+    newEvent([stick('right')], [dir(0)]),
+    newEvent([stick('left')], [dir(16)]),
+    newEvent([stick('up')], [dir(8)]),
+    newEvent([stick('down')], [dir(24)]),
+    newEvent([stick('upright')], [dir(4)]),
+    newEvent([stick('upleft')], [dir(12)]),
+    newEvent([stick('downleft')], [dir(20)]),
+    newEvent([stick('downright')], [dir(28)]),
+  ];
+  return exampleShell(EXAMPLE_PAD_ID, 'Custom 8-direction movement (keys + gamepad)',
+    'Moves a static Active with the arrow keys, or the left stick or D-pad of any gamepad. Speed is alterable value A (starts at 3). A gentle push on the stick moves slower.', root);
+}
+
+/** Every built-in example, in the order a new library lists them: [id, make()]. */
+export const EXAMPLES = [[EXAMPLE_ID, exampleTemplate], [EXAMPLE_PAD_ID, examplePadTemplate]];
 
 /** True when a role id or system target names something the event editor can show as a column. */
 export function isSystemRef(id) {

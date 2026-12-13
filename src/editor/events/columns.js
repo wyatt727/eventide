@@ -4,10 +4,11 @@ import { h } from '../dom.js';
 import { icon, ICON_NAMES } from '../icons.js';
 import { SYSTEM_TARGETS, frameObjectIds } from '../../runtime/index.js';
 import { drawObjectIcon } from '../scene.js';
+import { getObjectGroup, groupLabel, groupMemberDefs, frameGroupIds } from '../object-groups.js';
 
 // SYSTEM_TARGETS use generic glyph words; map them to the editor's icon set.
-const GLYPH_TO_ICON = { gear: 'system', film: 'storyboardTarget', clock: 'timer', keys: 'input', note: 'sound', plus: 'create' };
-const ID_TO_ICON = { system: 'system', frame: 'storyboardTarget', timer: 'timer', input: 'input', sound: 'sound', create: 'create' };
+const GLYPH_TO_ICON = { gear: 'system', film: 'storyboardTarget', clock: 'timer', keys: 'input', gamepad: 'gamepad', note: 'sound', plus: 'create' };
+const ID_TO_ICON = { system: 'system', frame: 'storyboardTarget', timer: 'timer', input: 'input', gamepad: 'gamepad', sound: 'sound', create: 'create' };
 
 export function systemIconName(t) {
   const byId = ID_TO_ICON[t.id];
@@ -23,8 +24,9 @@ function inEvents(def) {
 }
 
 /**
- * Columns for a frame: [{ id, name, kind: 'system'|'object'|'missing', def, hint }].
- * Objects come in the order they are first placed in the frame, then objects only the events use.
+ * Columns for a frame: [{ id, name, kind: 'system'|'object'|'group'|'missing', def, hint }].
+ * Objects come in the order they are first placed in the frame, then objects only the events use, then the
+ * object groups the events use (or that were added as columns).
  */
 export function frameColumns(project, frame) {
   const cols = SYSTEM_TARGETS.filter((t) => !t.hidden).map((t) => ({ id: t.id, name: t.name, kind: 'system', hint: t.hint, target: t }));
@@ -46,6 +48,11 @@ export function frameColumns(project, frame) {
   for (const id of order) {
     const def = project.objects[id];
     if (def && inEvents(def)) cols.push({ id, name: def.name, kind: 'object', def, hint: app.objectType(def) ? app.objectType(def).name : def.type });
+  }
+  for (const id of frameGroupIds(project, frame)) {
+    const g = getObjectGroup(project, id);
+    const members = groupMemberDefs(project, id).map((d) => d.name);
+    cols.push({ id, name: groupLabel(g), kind: 'group', group: g, hint: members.length ? `Object group: ${members.join(', ')}` : 'Object group (no objects in it yet)' });
   }
   return cols;
 }
@@ -85,10 +92,21 @@ function objectIconUrl(def, size) {
   return url;
 }
 
-/** A small icon element for an event target (system target id or object id). */
+/** A colored badge for an object group: its icon (an emoji or letters) or its first letter. */
+export function groupBadge(g, size = 16) {
+  const text = g.icon || Array.from(String(g.name || '?'))[0].toUpperCase();
+  return h('span', {
+    class: 'ev-ticon og-badge', title: groupLabel(g),
+    style: { width: `${size}px`, height: `${size}px`, background: g.color || '#9aa3b2', fontSize: `${Math.round(size * (g.icon ? 0.72 : 0.62))}px`, lineHeight: `${size}px` },
+  }, text);
+}
+
+/** A small icon element for an event target (system target id, object id or object group id). */
 export function targetIcon(objectId, size = 16) {
   const sys = SYSTEM_TARGETS.find((t) => t.id === objectId);
   if (sys) return h('span', { class: 'ev-ticon sys', style: { width: `${size}px`, height: `${size}px` } }, icon(systemIconName(sys), size));
+  const group = app.project && getObjectGroup(app.project, objectId);
+  if (group) return groupBadge(group, size);
   const def = app.project && app.project.objects[objectId];
   if (!def) return h('span', { class: 'ev-ticon missing', style: { width: `${size}px`, height: `${size}px` }, title: 'Missing object' }, icon('x', size));
   const url = objectIconUrl(def, size);

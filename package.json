@@ -1,6 +1,6 @@
 {
   "name": "eventide",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "Eventide: a browser game engine with a storyboard, frame editor and grid-style event editor.",
   "type": "module",
