@@ -1,0 +1,79 @@
+// Pickers for the event editors: which object (or system target), which condition, which action.
+import { app } from '../app.js';
+import { chooseDialog } from '../ui/dialogs.js';
+import { registry, SYSTEM_TARGETS } from '../../runtime/index.js';
+import { frameColumns, otherEventObjects, targetIcon, systemIconName } from './columns.js';
+import { targetKind, targetName, isSystemTarget } from './describe.js';
+
+/**
+ * Choose the object (or system target) a new condition/action belongs to.
+ * Resolves to an object id or system target id, or null.
+ */
+export function pickTarget(kind = 'condition', frame = app.frame) {
+  const p = app.project;
+  const items = [];
+  for (const t of SYSTEM_TARGETS.filter((x) => !x.hidden)) {
+    const n = kind === 'condition' ? registry.conditionsFor(t.id).length : registry.actionsFor(t.id).length;
+    if (!n) continue;
+    items.push({ id: t.id, label: t.name, hint: t.hint, icon: systemIconName(t), group: 'System' });
+  }
+  for (const c of frameColumns(p, frame).filter((x) => x.kind === 'object')) {
+    items.push({ id: c.id, label: c.name, hint: c.hint, icon: targetIcon(c.id, 16), group: 'Objects in this frame' });
+  }
+  for (const d of otherEventObjects(p, frame)) {
+    const t = app.objectType(d);
+    items.push({ id: d.id, label: d.name, hint: t ? t.name : d.type, icon: targetIcon(d.id, 16), group: 'Other objects' });
+  }
+  return chooseDialog(kind === 'condition' ? 'New condition: which object?' : 'New action: which object?', items, {
+    width: 440, placeholder: 'Type to filter objects', emptyText: 'No objects match.',
+  });
+}
+
+/** Does a condition/action definition fit this object (type, and movement when the def needs one)? */
+export function defFitsTarget(def, objectId) {
+  if (isSystemTarget(objectId)) return registry.appliesTo(def, objectId);
+  const obj = app.project.objects[objectId];
+  if (!obj || !registry.appliesTo(def, obj.type)) return false;
+  if (def.movement && !(obj.movement && obj.movement.type === def.movement)) return false;
+  return true;
+}
+
+function groupLabel(def, objectId) {
+  if (def.category) return def.category;
+  if (isSystemTarget(objectId)) return targetName(app.project, objectId);
+  if (def.movement) {
+    const m = registry.movements.get(def.movement);
+    return `${m ? m.name : def.movement} movement`;
+  }
+  if (Array.isArray(def.target)) {
+    const t = registry.objectTypes.get(def.target[0]);
+    return `${def.target.length === 1 && t ? t.name : 'Special'} objects`;
+  }
+  return 'Any object';
+}
+
+function pickFrom(title, defs, objectId) {
+  const order = new Map();
+  const items = defs
+    .filter((d) => defFitsTarget(d, objectId))
+    .map((d) => ({ id: d.code, label: d.name, hint: d.help || '', group: groupLabel(d, objectId) }));
+  items.forEach((it) => {
+    if (!order.has(it.group)) order.set(it.group, order.size);
+  });
+  // Type-specific groups first, then the general ones.
+  const rank = (g) => (/^Any object$/.test(g) ? 100 : order.get(g));
+  items.sort((a, b) => rank(a.group) - rank(b.group));
+  return chooseDialog(title, items, { width: 480, placeholder: 'Type to filter', emptyText: 'Nothing fits this object.' });
+}
+
+export function pickCondition(objectId) {
+  const kind = targetKind(app.project, objectId);
+  if (!kind) return Promise.resolve(null);
+  return pickFrom(`Condition for ${targetName(app.project, objectId)}`, registry.conditionsFor(kind), objectId);
+}
+
+export function pickAction(objectId) {
+  const kind = targetKind(app.project, objectId);
+  if (!kind) return Promise.resolve(null);
+  return pickFrom(`Action for ${targetName(app.project, objectId)}`, registry.actionsFor(kind), objectId);
+}

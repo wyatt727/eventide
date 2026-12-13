@@ -1,0 +1,21 @@
+{
+  "name": "eventide",
+  "version": "1.1.0",
+  "private": true,
+  "description": "Eventide: a browser game engine with a storyboard, frame editor and grid-style event editor.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "sample": "node tools/make-sample.mjs && node tools/make-breakout.mjs && node tools/make-starter.mjs",
+    "build:player": "vite build --config vite.player.config.js",
+    "build:app": "vite build",
+    "build": "npm run sample && npm run build:player && npm run build:app",
+    "test": "node --test tests/*.test.mjs",
+    "smoke": "node tests/smoke/smoke.mjs",
+    "smoke:mobile": "node tests/smoke/mobile.mjs"
+  },
+  "devDependencies": {
+    "vite": "^8.0.0"
+  },
+  "license": "MIT"
+}

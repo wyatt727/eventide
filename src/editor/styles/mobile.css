@@ -1,0 +1,238 @@
+/* Phones, tablets and touch screens. Imported last (after every feature stylesheet) so these rules win.
+   Three layers:
+   1. html.touch (set in index.html for coarse pointers): finger-sized targets and no hover-only controls.
+   2. max-width 900px: the compact window. Menu bar and toolbar fold into the compact bar, the dock columns
+      become slide-out drawers.
+   3. max-width 600px or max-height 500px: phone-sized dialogs; the big editors go full screen. */
+
+.shell { height: 100%; height: 100dvh; }
+.compactbar, .drawer-head, .drawer-scrim { display: none; }
+.lib-place { display: none; }
+
+/* ------------------------------------------------------------ preview window (all sizes) */
+.preview-stage { flex-direction: column; align-items: stretch; }
+.preview-game { flex: 1; min-width: 0; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; }
+.preview-game canvas { max-width: 100%; max-height: 100%; }
+
+/* a dialog asked to fill the screen (the preview on a phone) */
+.dlg.dlg-full {
+  width: 100% !important; height: 100% !important; max-width: 100%; max-height: 100%; min-width: 0; min-height: 0;
+  border-radius: 0; border: 0; resize: none; position: static !important;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.dlg-backdrop:has(> .dlg-full) { padding: 0; }
+
+/* ------------------------------------------------------------ 1. touch screens */
+html.touch { -webkit-tap-highlight-color: transparent; }
+html.touch body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+html.touch input, html.touch textarea, html.touch [contenteditable] { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+/* iOS zooms the page into any text field under 16px */
+html.touch .input, html.touch input:not([type='checkbox']):not([type='range']):not([type='color']), html.touch select, html.touch textarea { font-size: 16px; }
+
+html.touch .btn, html.touch .btn.small { min-height: 40px; }
+html.touch .icon-btn { min-width: 40px; min-height: 40px; }
+html.touch .tool-btn { width: 44px; height: 44px; }
+html.touch .menubar-item { min-height: 40px; }
+html.touch .menu-item { min-height: 44px; padding: 8px 12px; }
+html.touch .menu-key { display: none; }
+html.touch .tab { min-height: 40px; min-width: 44px; justify-content: center; }
+html.touch .dlg-tab { min-height: 40px; }
+html.touch .list-item, html.touch .ws-row, html.touch .ws-obj, html.touch .layer-row, html.touch .choose-item { min-height: 40px; }
+html.touch .ws-caret { width: 32px; height: 32px; }
+html.touch .section-head { min-height: 40px; }
+html.touch .panel-head { min-height: 40px; }
+html.touch .lib-seg button { min-height: 40px; }
+html.touch .input, html.touch select { min-height: 40px; }
+html.touch input[type='checkbox'] { width: 22px; height: 22px; }
+html.touch input[type='color'] { width: 44px; height: 40px; }
+html.touch .evg-newbtn { min-height: 40px; }
+html.touch .evg-cell { width: 44px; min-width: 44px; max-width: 44px; height: 40px; }
+html.touch .evg-colhead { width: 44px; min-width: 44px; max-width: 44px; }
+html.touch .evg-num { width: 40px; min-height: 40px; touch-action: none; }
+html.touch .evg-cline, html.touch .evl-line { min-height: 36px; }
+html.touch .evg-addcond, html.touch .evl-link { min-height: 40px; padding: 4px 8px; }
+html.touch .evl-tools .icon-btn { width: 40px; height: 40px; }
+html.touch .pxe-tools .icon-btn { width: 40px; height: 40px; }
+html.touch .pxe-swatch { min-height: 26px; }
+html.touch .spr-tile { padding: 6px; }
+html.touch .lib-place { display: inline-flex; }
+html.touch .props-link { display: inline-flex; align-items: center; min-height: 40px; }
+
+/* controls that only appeared on mouse hover are always shown */
+html.touch .sb-actions { opacity: 1; }
+html.touch .evg-addcond, html.touch .evl-link, html.touch .evg-gadd { opacity: 1; }
+html.touch .evl-tools { visibility: visible; }
+html.touch .spr-anim-list .list-item .spr-more { visibility: visible; }
+
+/* ------------------------------------------------------------ 2. compact window */
+@media (max-width: 900px) {
+  .topbar { flex-wrap: nowrap; gap: 2px; padding: 2px 6px; padding-top: max(2px, env(safe-area-inset-top)); min-height: 48px; }
+  .menubar, .toolbar { display: none; }
+  .brand { padding-right: 4px; }
+  .brand-name { display: none; }
+  .compactbar { display: flex; align-items: center; gap: 2px; flex: 1; min-width: 0; }
+  .compactbar .tool-btn { width: 44px; height: 44px; flex: none; }
+  .compactbar .cb-drawer { width: auto; flex: 0 1 auto; min-width: 44px; padding: 0 10px; gap: 6px; overflow: hidden; }
+  .cb-label { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .cb-menu.open { background: var(--hover); color: var(--text); }
+  .cb-sep { width: 1px; height: 22px; background: var(--line); margin: 0 2px; flex: none; }
+  .compactbar .spacer { min-width: 0; }
+
+  .main { grid-template-columns: minmax(0, 1fr); }
+  .splitter { display: none; }
+  .center { grid-column: 1; grid-row: 1; }
+  /* Closed drawers are display:none, not just moved off screen: Chrome counts an off-screen fixed panel as page
+     width and zooms the whole page out on a phone. Opening slides in from the edge (@starting-style). */
+  .dock {
+    display: none; position: fixed; top: 0; bottom: 0; z-index: 900; width: min(88vw, 360px);
+    box-shadow: var(--shadow); transition: transform 0.2s ease;
+    padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); overscroll-behavior: contain;
+  }
+  .dock-left { left: 0; border-right: 1px solid var(--line); padding-left: env(safe-area-inset-left); }
+  .dock-right { right: 0; border-left: 1px solid var(--line); padding-right: env(safe-area-inset-right); }
+  .shell[data-drawer='left'] .dock-left, .shell[data-drawer='right'] .dock-right { display: flex; transform: none; }
+  @starting-style {
+    .shell[data-drawer='left'] .dock-left { transform: translateX(-100%); }
+    .shell[data-drawer='right'] .dock-right { transform: translateX(100%); }
+  }
+  .dock.empty { background: var(--panel); }
+  .drawer-head {
+    display: flex; align-items: center; gap: 8px; padding: 4px 4px 4px 12px; min-height: 48px; flex: none;
+    position: sticky; top: 0; z-index: 2; background: var(--panel); border-bottom: 1px solid var(--line); font-weight: 600;
+  }
+  .drawer-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer-close { width: 44px; height: 44px; }
+  .drawer-scrim {
+    display: block; position: fixed; inset: 0; z-index: 899; background: rgba(5, 8, 14, 0.55);
+    opacity: 0; pointer-events: none; transition: opacity 0.2s;
+  }
+  .shell[data-drawer] .drawer-scrim { opacity: 1; pointer-events: auto; }
+  .panel-head { cursor: default; }
+  .lib-place { display: inline-flex; }
+
+  .tabs { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; padding: 4px 6px 0; min-height: 0; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab { flex: none; }
+  .statusbar { gap: 8px; padding-bottom: env(safe-area-inset-bottom); height: auto; min-height: 24px; }
+
+  .sb-scroll { padding: 10px; }
+  .sb-grid { grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 10px; }
+
+  .evg-condcell { min-width: min(340px, 58vw); max-width: 72vw; }
+  .evg-corner-in { min-width: min(340px, 58vw); }
+  .evl-list { padding: 8px 8px 24px; }
+  .evl-row { margin-left: calc(var(--depth, 0) * 12px); }
+}
+
+@media (max-width: 600px) {
+  .tab:not(.active) > span { display: none; }
+  .tab { padding: 6px 10px; }
+  .tab-frame { display: none; }
+  .status-right { display: none; }
+  .fe-toolbar .fe-coords { display: none; }
+  .fe-toolbar .fe-info { flex-basis: 100%; text-align: left; }
+}
+@media (max-width: 380px) {
+  .cb-label { display: none; }
+  .compactbar .cb-drawer { padding: 0; width: 44px; justify-content: center; }
+  .brand { display: none; }
+}
+/* short landscape phones: one scrolling row per toolbar instead of several wrapped rows */
+@media (max-width: 900px) and (max-height: 500px) {
+  .view-toolbar { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; min-height: 0; padding: 3px 6px; }
+  .view-toolbar::-webkit-scrollbar { display: none; }
+  .view-toolbar > * { flex-shrink: 0; }
+  .fe-toolbar .fe-info, .fe-toolbar .fe-coords { display: none; }
+  .topbar { min-height: 44px; }
+  .tabs { padding-top: 2px; }
+}
+
+/* ------------------------------------------------------------ 3. phone-sized dialogs */
+@media (max-width: 600px), (max-height: 500px) {
+  .dlg-backdrop { padding: 6px; padding: max(6px, env(safe-area-inset-top)) max(6px, env(safe-area-inset-right)) max(6px, env(safe-area-inset-bottom)) max(6px, env(safe-area-inset-left)); }
+  .dlg { min-width: 0; max-width: 100%; max-height: 100%; }
+  .dlg-resizable { resize: none; }
+  .dlg-head { cursor: default; padding: 4px 4px 4px 12px; min-height: 48px; }
+  .dlg-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dlg .dlg-x { width: 44px; height: 44px; flex: none; }
+  .dlg-body { padding: 12px; overscroll-behavior: contain; }
+  .dlg-foot { flex-wrap: wrap; padding: 8px 12px; padding-bottom: max(8px, env(safe-area-inset-bottom)); }
+  .dlg-foot .btn { flex: 1 1 auto; }
+  .dlg-tabs { overflow-x: auto; scrollbar-width: none; }
+  .dlg-tab { flex: none; }
+  .menu { max-width: calc(100vw - 8px); max-height: calc(100dvh - 16px); }
+  .menu-item { white-space: normal; }
+  .choose-hint { display: none; }
+  .table { display: block; overflow-x: auto; }
+
+  /* the big editors and windows take the whole screen */
+  .start-dlg, .preview-dlg, .pxe-dlg, .spr-dlg, .snd-dlg, .help-dlg, .settings-dlg, .ext-dlg {
+    width: 100% !important; height: 100% !important; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%;
+    border-radius: 0; border: 0; position: static !important;
+  }
+  .dlg-backdrop:has(> .start-dlg, > .preview-dlg, > .pxe-dlg, > .spr-dlg, > .snd-dlg, > .help-dlg, > .settings-dlg, > .ext-dlg) {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+
+  /* start screen */
+  .start-dlg .dlg-body { overflow-y: auto; }
+  .start { grid-template-columns: 1fr; min-height: 0; }
+  .start-hero { padding: 16px; gap: 8px; border-radius: 0; }
+  .start-hero h1 { font-size: 24px; }
+  .start-actions { padding: 12px; gap: 8px; max-height: none; overflow: visible; }
+  .start-action { padding: 12px; min-height: 56px; }
+
+  /* preview */
+  .preview-tools { gap: 2px; padding: 4px 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .preview-tools::-webkit-scrollbar { display: none; }
+  .preview-tools > * { flex-shrink: 0; }
+  .preview-tools .spacer, .preview-hint { display: none; }
+  .preview-status { flex: 1 1 auto; min-width: 0; flex-shrink: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preview-stage { min-height: 0; }
+  .preview-debug { height: 120px; grid-template-columns: 1fr; }
+  .preview-watch { display: none; }
+
+  /* pixel editor: tools in a row on top, picture, colors underneath */
+  .pxe-main { flex-direction: column; }
+  .pxe-tools { flex-direction: row; padding: 4px; border-right: 0; border-bottom: 1px solid var(--line-soft); overflow-x: auto; overflow-y: hidden; }
+  .pxe-tools > * { flex-shrink: 0; }
+  .pxe-sep { width: 1px; height: 24px; margin: 0 4px; }
+  .pxe-stage { min-height: 180px; }
+  .pxe-side { width: auto; max-height: 36%; border-left: 0; border-top: 1px solid var(--line-soft); padding: 8px 10px; }
+  .pxe-palette { grid-template-columns: repeat(12, 1fr); }
+  .pxe-status { gap: 10px; }
+
+  /* animation editor: columns stack and the window scrolls */
+  .spr-dlg .dlg-body { overflow-y: auto; }
+  .spr { flex-direction: column; flex: none; min-height: min-content; }
+  .spr-left, .spr-right { width: auto; border: 0; border-bottom: 1px solid var(--line-soft); overflow: visible; }
+  .spr-anim-list { max-height: 168px; flex: none; }
+  .spr-middle { min-height: 360px; flex: none; }
+  .spr-strip { min-height: 120px; }
+
+  /* sound library */
+  .snd-name { max-width: 120px; }
+  .snd-control { grid-template-columns: 72px minmax(0, 1fr) 64px 30px; gap: 6px; }
+
+  /* help */
+  .help-dlg .dlg-body { display: flex; flex-direction: column; overflow: hidden; }
+  .help { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); height: auto; flex: 1; min-height: 0; }
+  .help-nav { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--line-soft); overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+  .help-nav button { white-space: nowrap; flex: none; min-height: 40px; }
+  .help-body { padding: 4px 14px 18px; }
+
+  .theme-choice { flex-direction: column; }
+  .shortcut-table .key-capture { min-width: 96px; }
+  .ext-code { min-height: 180px; }
+}
+@media (max-width: 900px) and (max-height: 500px) {
+  /* landscape phone: keep the pixel editor side by side, just narrower */
+  .pxe-main { flex-direction: row; }
+  .pxe-tools { flex-direction: column; border-bottom: 0; border-right: 1px solid var(--line-soft); overflow-y: auto; overflow-x: hidden; }
+  .pxe-sep { width: 24px; height: 1px; margin: 4px 0; }
+  .pxe-side { width: 190px; max-height: none; border-top: 0; border-left: 1px solid var(--line-soft); }
+  .pxe-palette { grid-template-columns: repeat(8, 1fr); }
+}
+
+/* phone preview with the on-screen pad (the controls themselves are styled by the runtime) */
+.preview-stage.pad-on .preview-ended { bottom: auto; top: 10px; }

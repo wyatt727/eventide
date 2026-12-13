@@ -1,0 +1,101 @@
+/* Workspace tree, object library and properties panel. */
+
+/* ------------------------------------------------------------ workspace tree */
+.ws-tree { padding: 4px 0 6px; user-select: none; }
+.ws-row {
+  display: flex; align-items: center; gap: 6px; min-height: 26px; padding: 2px 8px 2px 6px; cursor: pointer;
+  border-left: 2px solid transparent; color: var(--text); white-space: nowrap;
+}
+.ws-row:hover { background: var(--hover); }
+.ws-row.selected { background: var(--sel-soft); border-left-color: var(--sel); }
+.ws-row.current > .ws-name { font-weight: 600; }
+.ws-row.current > .ico { color: var(--accent); }
+.ws-row .ws-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ws-row .ws-meta { color: var(--muted); font-size: 11px; }
+.ws-caret {
+  width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  border: 0; padding: 0; background: transparent; color: var(--muted); cursor: pointer; border-radius: 3px;
+}
+.ws-caret:hover { color: var(--text); background: var(--hover); }
+.ws-caret .ico { transition: transform 0.12s; }
+.ws-caret.closed .ico { transform: rotate(-90deg); }
+.ws-caret.none { visibility: hidden; }
+.ws-app { font-weight: 600; }
+.ws-frame { padding-left: 16px; }
+.ws-obj { padding-left: 46px; min-height: 22px; font-size: 12.5px; color: var(--text-2); }
+.ws-obj.selected { color: var(--text); }
+.ws-obj canvas { width: 16px; height: 16px; image-rendering: pixelated; flex: none; }
+.ws-empty { padding: 2px 8px 4px 46px; color: var(--muted); font-size: 12px; font-style: italic; }
+.ws-row.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.ws-row.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+
+/* ------------------------------------------------------------ library */
+.lib { display: flex; flex-direction: column; min-height: 0; }
+.lib-head { display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 6px; border-bottom: 1px solid var(--line-soft); }
+.lib-head .input { min-height: 26px; padding: 3px 8px; }
+.lib-seg { display: flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.lib-seg button {
+  flex: 1; border: 0; background: transparent; color: var(--text-2); padding: 3px 6px; cursor: pointer; font-size: 12px;
+}
+.lib-seg button + button { border-left: 1px solid var(--line); }
+.lib-seg button.on { background: var(--accent-soft); color: var(--text); }
+.lib-list { padding: 4px 0; outline: none; }
+.lib-item {
+  display: flex; align-items: center; gap: 8px; padding: 3px 8px; min-height: 40px; cursor: pointer; user-select: none;
+  border-left: 2px solid transparent;
+}
+.lib-item:hover { background: var(--hover); }
+.lib-item.selected { background: var(--sel-soft); border-left-color: var(--sel); }
+.lib-item.dragging { opacity: 0.5; }
+.lib-icon {
+  width: 32px; height: 32px; flex: none; border-radius: 4px; image-rendering: pixelated;
+  background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 0 / 8px 8px;
+}
+.lib-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.lib-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-type { color: var(--muted); font-size: 11px; }
+.lib-count { color: var(--muted); font-size: 11px; }
+.lib-list:focus-visible .lib-item.selected { outline: 1px solid var(--sel); outline-offset: -1px; }
+
+/* ------------------------------------------------------------ properties */
+.props { display: flex; flex-direction: column; min-height: 0; }
+.props-head {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-bottom: 1px solid var(--line-soft);
+}
+.props-head canvas {
+  width: 40px; height: 40px; flex: none; border-radius: 6px; image-rendering: pixelated;
+  background: repeating-conic-gradient(var(--checker-a) 0 25%, var(--checker-b) 0 50%) 0 0 / 8px 8px;
+}
+.props-head .props-badge {
+  width: 40px; height: 40px; flex: none; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--accent-soft); color: var(--accent);
+}
+.props-title { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.props-kind { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.props-name { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.props-desc { color: var(--muted); font-size: 12px; padding: 8px 12px 0; line-height: 1.45; }
+.props .section-body > .form { padding-top: 4px; }
+.props-buttons { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px; }
+.props-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.props-pair .input.num { width: 100%; }
+.props-stat { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; color: var(--text-2); }
+.props-stat b { color: var(--text); font-weight: 600; }
+.props-subhead {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 10px 12px 0;
+  border-top: 1px solid var(--line); margin-top: 4px;
+}
+.props-values { width: 100%; border-collapse: collapse; }
+.props-values td { padding: 2px 3px; vertical-align: middle; }
+.props-values td.letter { width: 22px; color: var(--accent); font-weight: 700; font-family: var(--mono); text-align: center; }
+.props-values td.act { width: 26px; }
+.props-values .input { min-height: 26px; padding: 3px 6px; }
+.props-values .input.num { width: 100%; }
+.props-values th { text-align: left; font-weight: 500; font-size: 11px; color: var(--muted); padding: 0 3px 3px; }
+.props-align { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.props-align .btn { padding: 2px 4px; font-size: 12px; }
+.props-link { color: var(--sel); cursor: pointer; background: none; border: 0; padding: 0; text-align: left; }
+.props-link:hover { text-decoration: underline; }
+.props-error { color: var(--bad); font-size: 11.5px; min-height: 0; }
+.props-field { display: flex; flex-direction: column; gap: 4px; }
+.props-field + .props-field { margin-top: 8px; }
+.props .mv-desc { color: var(--muted); font-size: 12px; margin: 6px 0 8px; line-height: 1.4; }

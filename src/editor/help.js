@@ -1,0 +1,171 @@
+// Help window: short guides, the live list of expression functions and shortcuts, and the extension API reference
+// (rendered from docs/EXTENSIONS.md so the docs and the in-app help never drift apart).
+import './styles/views.css';
+import extensionsDoc from '../../docs/EXTENSIONS.md?raw';
+import { app } from './app.js';
+import { h, clear } from './dom.js';
+import { openDialog } from './ui/dialogs.js';
+import { shortcutFor, displayCombo } from './prefs.js';
+import { registry } from '../runtime/index.js';
+import { WHATS_NEW } from './whats-new.js';
+
+/** A small Markdown renderer for the help text: headings, paragraphs, lists, code blocks, inline code, bold. */
+export function renderMarkdown(md) {
+  const root = h('div');
+  const inline = (text) => {
+    const frag = document.createDocumentFragment();
+    const re = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) frag.appendChild(document.createTextNode(text.slice(last, m.index)));
+      const t = m[0];
+      frag.appendChild(t.startsWith('`') ? h('code', null, t.slice(1, -1)) : h('b', null, t.slice(2, -2)));
+      last = m.index + t.length;
+    }
+    if (last < text.length) frag.appendChild(document.createTextNode(text.slice(last)));
+    return frag;
+  };
+  const lines = md.replace(/\r/g, '').split('\n');
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.startsWith('```')) {
+      const code = [];
+      i++;
+      while (i < lines.length && !lines[i].startsWith('```')) code.push(lines[i++]);
+      i++;
+      root.appendChild(h('pre', null, h('code', null, code.join('\n'))));
+      continue;
+    }
+    const hm = /^(#{1,3})\s+(.*)$/.exec(line);
+    if (hm) {
+      root.appendChild(h(`h${Math.min(3, hm[1].length + 1)}`, null, inline(hm[2])));
+      i++;
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const ul = h('ul');
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        let item = lines[i].replace(/^\s*[-*]\s+/, '');
+        i++;
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !/^\s*[-*]\s+/.test(lines[i])) item += ` ${lines[i++].trim()}`;
+        ul.appendChild(h('li', null, inline(item)));
+      }
+      root.appendChild(ul);
+      continue;
+    }
+    if (!line.trim()) {
+      i++;
+      continue;
+    }
+    const para = [line];
+    i++;
+    while (i < lines.length && lines[i].trim() && !/^(#|```|\s*[-*]\s)/.test(lines[i])) para.push(lines[i++]);
+    root.appendChild(h('p', null, inline(para.join(' '))));
+  }
+  return root;
+}
+
+const kbd = (cmd) => h('kbd', null, displayCombo(shortcutFor(cmd)) || '-');
+
+const TOPICS = {
+  start: ['Getting started', () => h('div', null,
+    h('h2', null, 'Getting started'),
+    h('p', null, 'An Eventide game is an application made of frames (levels, menus, screens). Each frame holds objects you place with the mouse and a list of events that make them behave.'),
+    h('ol', null,
+      h('li', null, 'Storyboard: add, rename and order your frames, and set the window size and speed of the game.'),
+      h('li', null, 'Frame editor: drag objects from the Objects panel onto the frame. Select, move, resize, copy and paste them. Use layers for backgrounds and the HUD.'),
+      h('li', null, 'Properties: the panel on the right edits whatever is selected: the application, a frame, an object or a layer.'),
+      h('li', null, 'Events: each row is an event with its conditions on the left. Each column is an object. Tick the cell where a row meets a column to give that object actions when the conditions are true.'),
+      h('li', null, 'Run: press ', kbd('runApp'), ' to run the whole game, or ', kbd('runFrame'), ' to test just this frame.')),
+    h('p', null, 'Your project autosaves in this browser. Use File > Save to download a project file, and File > Export to make a playable HTML game.'))],
+  objects: ['Objects', () => h('div', null,
+    h('h2', null, 'Object types'),
+    h('ul', null, ...[...registry.objectTypes.values()].map((t) => h('li', null, h('b', null, t.name), `: ${t.description || ''}`))),
+    h('h3', null, 'Alterable values and texts'),
+    h('p', null, 'Every object has alterable values A to Z and alterable texts. Each copy of an object keeps its own values. Give them names in the Properties panel so events read well. Global values and texts belong to the whole game and survive frame changes.'),
+    h('h3', null, 'Obstacles'),
+    h('p', null, 'Backdrops and shapes can be obstacles (solid), platforms (land on them from above, jump through from below) or ladders. Movements such as Platform and Bouncing Ball use them.'))],
+  movements: ['Movements', () => h('div', null,
+    h('h2', null, 'Movements'),
+    h('p', null, 'Pick a movement for an object in the Properties panel. Events can start, stop and change it while the game runs.'),
+    h('ul', null, ...[...registry.movements.values()].map((m) => h('li', null, h('b', null, m.name), `: ${m.description || ''}`))))],
+  events: ['Events', () => h('div', null,
+    h('h2', null, 'How events run'),
+    h('p', null, 'Every step of the game (60 times a second by default), the events of the current frame are read from top to bottom. When all conditions of an event are true, its actions run from left to right.'),
+    h('p', null, 'Conditions about an object pick the copies that matched ("selected" objects). The actions of that object then only apply to those copies. For example "Gloomling overlaps Hero" followed by "Destroy Gloomling" destroys just the Gloomling that was touched.'),
+    h('ul', null,
+      h('li', null, 'Negate a condition (right-click > Negate) to test the opposite.'),
+      h('li', null, 'Groups collect events under a heading. A group can be turned off at the start and activated by an action.'),
+      h('li', null, 'Comments are notes between events. They do nothing when the game runs.'),
+      h('li', null, 'Disabled events and actions are skipped. Use this to try things out.'),
+      h('li', null, '"Only once while true" lets actions run once when the other conditions become true.'),
+      h('li', null, '"Restrict actions for N seconds" makes the event wait before it can run again (a cool-down).'),
+      h('li', null, 'Fast loops: the action "Start a loop" runs every "On loop" event with the same name N times, right away. LoopIndex("name") counts 0, 1, 2... Use two loops inside each other to lay out a grid.'),
+      h('li', null, 'Flags: each object copy has flags 0 to 31 that are on or off. Handy for states like "tough", "angry" or "already scored".')),
+    h('h3', null, 'When something goes wrong'),
+    h('p', null, 'Errors in the preview log name the frame and the event number (the numbers shown in the event editor), and suggest the closest name when a function, global or object name has a typo. The log button in the preview shows how many errors there were.'),
+    h('h3', null, 'Conditions by column'),
+    h('ul', null, ...['system', 'frame', 'timer', 'input', 'sound', 'create', 'active'].map((t) => {
+      const list = registry.conditionsFor(t);
+      return list.length ? h('li', null, h('b', null, t === 'active' ? 'Active objects' : t[0].toUpperCase() + t.slice(1)), `: ${list.map((c) => c.name).join(', ')}`) : null;
+    }).filter(Boolean)))],
+  expressions: ['Expressions', () => {
+    const byCat = new Map();
+    for (const e of registry.expressions.values()) {
+      if (!byCat.has(e.category)) byCat.set(e.category, []);
+      byCat.get(e.category).push(e);
+    }
+    return h('div', null,
+      h('h2', null, 'Expressions'),
+      h('p', null, 'Numbers and texts in conditions and actions are expressions: 2 + 3 * X("Hero"), "Score: " + Str(Global("Score")), Random(10). Operators: + - * / % (remainder), ^ (power), comparisons = != < <= > >=, and, or, not. Text goes in double quotes; + joins texts.'),
+      ...[...byCat].map(([cat, list]) => h('div', null,
+        h('h3', null, cat),
+        h('ul', null, ...list.sort((a, b) => a.name.localeCompare(b.name)).map((e) => h('li', null, h('code', null, `${e.name}(${e.args || ''})`), e.help ? ` ${e.help}` : ''))))));
+  }],
+  shortcuts: ['Keyboard shortcuts', () => h('div', null,
+    h('h2', null, 'Keyboard shortcuts'),
+    h('p', null, 'Change any of these in Edit > Preferences > Keyboard shortcuts.'),
+    h('table', { class: 'table' }, h('tbody', null, ...[...app.commands.values()].filter((c) => shortcutFor(c.id)).sort((a, b) => a.label.localeCompare(b.label))
+      .map((c) => h('tr', null, h('td', null, c.label), h('td', null, kbd(c.id)))))),
+    h('h3', null, 'Frame editor'),
+    h('ul', null,
+      h('li', null, 'Arrow keys nudge the selection by a pixel; with Shift, by one grid step.'),
+      h('li', null, 'Hold Space and drag, or drag with the middle button, to pan. Ctrl + mouse wheel zooms.'),
+      h('li', null, 'Hold Alt while dragging to place objects off the grid.'),
+      h('li', null, 'Right-click a selection > Align (or Edit > Align) to line up edges or centers, or to space three or more objects evenly.')))],
+  running: ['Running and exporting', () => h('div', null,
+    h('h2', null, 'Run and test'),
+    h('p', null, 'Run the application from the first frame or test the current frame. The preview window can pause, advance one step at a time, restart and mute. Its watch panel shows the frame timer, the camera, global values and how many of each object exist; the log shows errors in expressions.'),
+    h('h2', null, 'Export'),
+    h('p', null, 'File > Export makes a zip with index.html, the player and your game data. It runs offline in any modern browser on Linux, Windows, macOS and phones. Upload the folder to any web host to share it. You can also export one single HTML file.'),
+    h('h2', null, 'Saving'),
+    h('p', null, 'File > Save downloads a .eventide.json project file. Open it again with File > Open. The browser also keeps an autosaved copy, offered on the start screen.'))],
+  extensions: ['Writing extensions', () => h('div', { class: 'md' }, renderMarkdown(extensionsDoc))],
+  whatsnew: ["What's new", () => h('div', { class: 'whats-new' },
+    ...WHATS_NEW.map((r) => h('div', null,
+      h('h2', null, `What's new in ${r.version}`),
+      h('ul', null, ...r.items.map((t) => h('li', null, t))))),
+    h('p', { class: 'muted' }, 'Try the second sample (File > Open the second sample) or start from the template (File > New from the starter template) to see these in use.'))],
+  about: ['About', () => h('div', null,
+    h('h2', null, 'Eventide 1.1'),
+    h('p', null, 'A browser game engine with a storyboard, a frame editor and an event grid. It is written in plain JavaScript, and the editor and the games run in any modern browser.'),
+    h('p', null, 'Projects are plain JSON. Exported games are self-contained HTML. Neither needs a server or an account.'))],
+};
+
+function openHelp(topic = 'start') {
+  const nav = h('nav', { class: 'help-nav' });
+  const body = h('div', { class: 'help-body' });
+  const show = (id) => {
+    clear(body);
+    body.appendChild(TOPICS[id][1]());
+    body.scrollTop = 0;
+    nav.querySelectorAll('button').forEach((b) => b.classList.toggle('active', b.dataset.topic === id));
+  };
+  for (const [id, [label]] of Object.entries(TOPICS)) nav.appendChild(h('button', { dataset: { topic: id }, onclick: () => show(id) }, label));
+  show(TOPICS[topic] ? topic : 'start');
+  openDialog({ title: 'Eventide help', className: 'help-dlg', width: 860, resizable: true, content: h('div', { class: 'help' }, nav, body), buttons: [] });
+}
+
+app.provide('openHelp', openHelp);

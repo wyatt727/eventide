@@ -1,0 +1,122 @@
+/* Pixel editor (.pxe), animation editor (.spr) and sound library (.snd). Uses the variables from base.css. */
+
+/* ------------------------------------------------------------ shared dialog layout */
+.pxe-dlg .dlg-body,
+.spr-dlg .dlg-body,
+.snd-dlg .dlg-body { display: flex; padding: 0; overflow: hidden; }
+.pxe-dlg { min-width: 640px; min-height: 420px; }
+.spr-dlg { min-width: 780px; min-height: 500px; }
+.snd-dlg { min-width: 480px; min-height: 320px; }
+
+/* ------------------------------------------------------------ pixel editor */
+.pxe { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.pxe-main { flex: 1; display: flex; min-height: 0; }
+.pxe-tools {
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 5px;
+  border-right: 1px solid var(--line-soft); background: var(--bg-2); overflow-y: auto; flex: none;
+}
+.pxe-tools .icon-btn { width: 30px; height: 30px; }
+.pxe-sep { width: 22px; height: 1px; background: var(--line); margin: 5px 0; flex: none; }
+.pxe-dot { display: block; border-radius: 1px; background: currentColor; }
+.pxe-stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas-bg); }
+.pxe-canvas {
+  position: absolute; inset: 0; width: 100%; height: 100%; display: block;
+  image-rendering: pixelated; cursor: crosshair; touch-action: none; outline: none;
+}
+.pxe-canvas[data-tool='picker'] { cursor: copy; }
+.pxe-canvas[data-tool='fill'] { cursor: cell; }
+.pxe-canvas.panning { cursor: grab; }
+.pxe-side {
+  width: 216px; flex: none; display: flex; flex-direction: column; gap: 12px; padding: 10px 12px;
+  border-left: 1px solid var(--line-soft); overflow-y: auto; background: var(--panel);
+}
+.pxe-block { display: flex; flex-direction: column; gap: 6px; }
+.pxe-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.pxe-current { width: 28px; height: 28px; border-radius: var(--radius); border: 1px solid var(--line); flex: none; overflow: hidden; background-size: 8px 8px; }
+.pxe-current-fill { width: 100%; height: 100%; }
+.pxe-hex { min-width: 0; flex: 1; font-family: var(--mono); font-size: 12px; }
+.pxe-alpha { flex: 1; min-width: 0; }
+.pxe-alpha-num { width: 34px; text-align: right; }
+.pxe-palette { display: grid; grid-template-columns: repeat(8, 1fr); gap: 3px; }
+.pxe-recent:empty::before { content: 'Colors you draw with show up here.'; grid-column: 1 / -1; color: var(--muted); font-size: 11.5px; }
+.pxe-swatch {
+  aspect-ratio: 1; min-width: 0; padding: 0; border: 1px solid var(--line); border-radius: 3px; cursor: pointer;
+  background-clip: padding-box;
+}
+.pxe-swatch:hover { outline: 2px solid var(--sel); outline-offset: 0; }
+.pxe-zoom-label { min-width: 48px; text-align: center; font-family: var(--mono); font-size: 12px; color: var(--text-2); }
+.pxe-block .input.num { width: 64px; }
+.pxe-status {
+  display: flex; gap: 16px; padding: 4px 12px; border-top: 1px solid var(--line-soft); background: var(--bg-2);
+  font-family: var(--mono); font-size: 11.5px; color: var(--text-2); min-height: 24px; align-items: center;
+}
+
+/* ------------------------------------------------------------ animation editor */
+.spr { flex: 1; display: flex; min-width: 0; min-height: 0; }
+.spr-col { display: flex; flex-direction: column; min-height: 0; }
+.spr-left { width: 220px; flex: none; border-right: 1px solid var(--line-soft); background: var(--panel); }
+.spr-middle { flex: 1; min-width: 0; }
+.spr-right { width: 290px; flex: none; border-left: 1px solid var(--line-soft); background: var(--panel); overflow-y: auto; }
+.spr-head { display: flex; align-items: center; gap: 6px; padding: 8px 10px 4px; flex: none; }
+.spr-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); font-weight: 600; }
+.spr-anim-list { flex: 1; min-height: 80px; overflow-y: auto; }
+.spr-anim-list .list-item .spr-more { visibility: hidden; }
+.spr-anim-list .list-item:hover .spr-more,
+.spr-anim-list .list-item.selected .spr-more { visibility: visible; }
+.spr-settings { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-top: 1px solid var(--line-soft); flex: none; }
+.spr-setting .input.num { width: 64px; }
+.spr-mirror { padding-top: 6px; border-top: 1px dashed var(--line-soft); }
+.spr-mirror .hint { padding-left: 23px; }
+.spr-dirs { display: flex; gap: 12px; padding: 4px 12px 8px; align-items: flex-start; flex: none; }
+.spr-dir-ring { flex: none; }
+.spr-dir-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.spr-dir-info { color: var(--text); }
+.spr-dir-actions { flex-wrap: wrap; }
+.spr-strip-bar { padding: 0 12px 6px; flex-wrap: wrap; flex: none; }
+.spr-strip {
+  flex: 1; min-height: 96px; margin: 0 12px; padding: 8px; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 8px;
+  overflow-y: auto; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--bg-2); outline: none;
+}
+.spr-strip:focus-visible { border-color: var(--sel); }
+.spr-tile {
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); user-select: none;
+}
+.spr-tile:hover { border-color: var(--text-2); }
+.spr-tile.selected { border-color: var(--sel); background: var(--sel-soft); }
+.spr-tile.drop-before { box-shadow: -4px 0 0 -1px var(--accent); }
+.spr-tile.drop-after { box-shadow: 4px 0 0 -1px var(--accent); }
+.spr-thumb { width: 64px; height: 64px; border-radius: 3px; image-rendering: pixelated; background-size: 8px 8px; }
+.spr-tile-num { font-size: 11px; color: var(--muted); font-family: var(--mono); }
+.spr-tile.selected .spr-tile-num { color: var(--text); }
+.spr-empty { flex: 1; align-self: center; }
+.spr-strip-hint { padding: 6px 12px 10px; flex: none; }
+.spr-point, .spr-play { display: flex; flex-direction: column; gap: 8px; padding: 4px 12px 10px; }
+.spr-point-wrap, .spr-play-wrap {
+  border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; line-height: 0; align-self: flex-start;
+}
+.spr-point-canvas { display: block; width: 260px; height: 210px; cursor: crosshair; touch-action: none; }
+.spr-play-canvas { display: block; width: 260px; height: 150px; }
+.spr-frame-info { min-height: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spr-xy .input.num { width: 64px; }
+.spr-xy-label { width: 84px; color: var(--text-2); font-size: 12px; }
+.spr-point > .btn { align-self: flex-start; white-space: normal; text-align: left; }
+
+/* ------------------------------------------------------------ sound library */
+.snd { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.snd-bar { padding: 10px 14px 8px; border-bottom: 1px solid var(--line-soft); flex: none; }
+.snd-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px; }
+.snd-table td { padding: 3px 8px; }
+.snd-row { cursor: pointer; }
+.snd-row.selected td { background: var(--sel-soft); }
+.snd-row.selected td:first-child { box-shadow: inset 2px 0 0 var(--sel); }
+.snd-play-cell { width: 32px; }
+.snd-name { max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.snd-actions { white-space: nowrap; text-align: right; width: 1%; }
+.snd-hint { padding: 6px 14px 10px; flex: none; }
+.snd-synth { display: flex; flex-direction: column; gap: 10px; }
+.snd-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+.snd-control { display: grid; grid-template-columns: 90px 1fr 84px 56px; align-items: center; gap: 8px; }
+.snd-control.hidden { display: none; }
+.snd-range { width: 100%; min-width: 0; }
+.snd-unit { white-space: nowrap; }
