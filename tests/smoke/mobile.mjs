@@ -311,6 +311,41 @@ async function main() {
       const fm = await page.evaluate(() => ({ n: document.querySelectorAll('.menu').length, x: window.Eventide.app.frame.instances.length }));
       const still = await page.evaluate((xs) => window.Eventide.app.frame.instances.filter((i) => i.x !== xs[i.id]).length, xs0);
       check(`[${P}] long press on an object opens its menu without moving it`, fm.n === 1 && still === 0, `${fm.n} menu, ${still} moved`);
+      // 1.5: the long-press menu offers Duplicate... and Clone object...; the grid dialog works by touch
+      const fmText = await page.$$eval('.menu .menu-label', (els) => els.map((e) => e.textContent));
+      check(`[${P}] the long-press menu offers Duplicate... and Clone object...`, fmText.includes('Duplicate...') && fmText.includes('Clone object...'), fmText.join(' | '));
+      const cloneItem = await page.evaluate(() => {
+        const el = [...document.querySelectorAll('.menu .menu-item')].find((e) => (e.querySelector('.menu-label') || {}).textContent === 'Clone object...');
+        return el ? rectOf(el) : null;
+      });
+      if (cloneItem && cloneItem.visible) {
+        await t.tap(cloneItem.cx, cloneItem.cy);
+        await page.waitForSelector('.grid-dlg [data-step="across+"]', { timeout: 3000 });
+        await sleep(150);
+        const gd = await page.evaluate(() => ({
+          dlg: rectOf('.grid-dlg'),
+          ok: rectOf('.grid-dlg [data-id="ok"]'),
+          btns: [...document.querySelectorAll('.grid-dlg .grid-step')].map((e) => { const r = e.getBoundingClientRect(); return Math.round(Math.min(r.width, r.height)); }),
+          nums: [...document.querySelectorAll('.grid-dlg .grid-num')].map((e) => Math.round(e.getBoundingClientRect().height)),
+          objs: Object.keys(window.Eventide.app.project.objects).length,
+        }));
+        check(`[${P}] the Clone dialog fits the phone screen with 44px + and - buttons`, inView(gd.dlg) && inView(gd.ok) && gd.btns.length === 8 && gd.btns.every((v) => v >= 44) && gd.nums.every((v) => v >= 44),
+          `${gd.dlg ? `${Math.round(gd.dlg.w)}x${Math.round(gd.dlg.h)} at ${Math.round(gd.dlg.x)},${Math.round(gd.dlg.y)}` : 'no dialog'}; buttons ${gd.btns.join(',')}; boxes ${gd.nums.join(',')}`);
+        await t.tapSel('.grid-dlg [data-step="down+"]');
+        const g1 = await page.evaluate(() => ({
+          across: document.querySelector('.grid-dlg [data-id="across"]').value,
+          down: document.querySelector('.grid-dlg [data-id="down"]').value,
+          summary: document.querySelector('.grid-dlg .grid-summary').textContent,
+          preview: window.__eventideFrameEditor.preview().length,
+        }));
+        check(`[${P}] tapping + in the Clone dialog adds a row and the preview follows`, g1.across === '2' && g1.down === '2' && /original \+ 3 new objects/.test(g1.summary) && g1.preview === 3, JSON.stringify(g1));
+        await t.tapSel('.grid-dlg [data-id="ok"]');
+        await sleep(200);
+        const made = await page.evaluate(() => ({ dlg: !!document.querySelector('.grid-dlg'), objs: Object.keys(window.Eventide.app.project.objects).length, preview: window.__eventideFrameEditor.preview().length }));
+        check(`[${P}] tapping Clone makes the 3 new objects in one go`, !made.dlg && made.objs === gd.objs + 3 && made.preview === 0, JSON.stringify({ before: gd.objs, ...made }));
+        await page.evaluate(() => window.Eventide.app.undo());
+        await sleep(80);
+      } else check(`[${P}] the Clone dialog opens from the long-press menu`, false, 'no Clone object... item on screen');
       await page.keyboard.press('Escape');
       await sleep(80);
     } else check(`[${P}] one finger drags an object in the frame`, false, 'no object found on screen');
@@ -621,7 +656,7 @@ async function main() {
     const stroke = await shown(5, 4);
     const boxTool = await tapTool('select');
     const strip = await page.evaluate(() => ({ bar: rectOf('.pxe-selbar'), small: smallTargets('.pxe-selbar').small, n: [...document.querySelectorAll('.pxe-selbar .pxe-sel-btn')].filter((b) => !b.hidden).length, cv: rectOf('.pxe-dlg .pxe-canvas') }));
-    check(`[${P}] Box select shows the selection buttons above the picture, big enough to tap`, stroke && boxTool && inView(strip.bar) && strip.n >= 2 && strip.small.length === 0 && strip.bar.bottom <= strip.cv.y + 1, `${strip.n} buttons${strip.small.length ? `; small: ${strip.small.join(', ')}` : ''}`);
+    check(`[${P}] Box select shows the selection buttons above the picture, big enough to tap`, stroke && boxTool && inView(strip.bar) && strip.n >= 2 && strip.small.length === 0 && strip.bar.bottom <= strip.cv.y + 1, `${strip.n} buttons${strip.small.length ? `; small: ${strip.small.join(', ')}` : ''}; stroke ${stroke}, tool ${boxTool}, bar ${strip.bar ? `${Math.round(strip.bar.y)}..${Math.round(strip.bar.bottom)} shown ${strip.bar.visible}` : 'none'}, picture top ${strip.cv ? Math.round(strip.cv.y) : '?'}`);
     await fingerDrag([1, 3], [10, 5]);
     const fsel = await selState13();
     await fingerDrag([5, 4], [5, 10]);

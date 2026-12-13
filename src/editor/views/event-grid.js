@@ -34,7 +34,7 @@ app.registerView({
 
     const render = () => {
       const p = app.project;
-      const f = app.frame;
+      const f = ops.sheet();
       const keep = { top: scroller.scrollTop, left: scroller.scrollLeft };
       if (!f || f.id !== lastFrameId) {
         keep.top = 0;
@@ -62,10 +62,10 @@ app.registerView({
       // ---- header
       const headRow = h('tr', null,
         h('th', { class: 'evg-corner', scope: 'col' },
-          h('div', { class: 'evg-corner-in' }, h('strong', null, f.name), h('span', { class: 'hint' }, 'Conditions | actions per object'))));
+          h('div', { class: 'evg-corner-in' }, h('strong', null, f.name), h('span', { class: 'hint' }, f.isObjectSheet ? `Run once for each ${f.ownerName}` : 'Conditions | actions per object'))));
       for (const c of cols) {
         const th = h('th', {
-          class: ['evg-colhead', c.kind === 'system' && 'sys', c.kind === 'missing' && 'missing'],
+          class: ['evg-colhead', c.kind === 'system' && 'sys', c.kind === 'self' && 'self', c.kind === 'missing' && 'missing'],
           scope: 'col',
           title: `${c.name}${c.hint ? `\n${c.hint}` : ''}`,
           dataset: { col: c.id, name: c.name },
@@ -90,8 +90,11 @@ app.registerView({
         else if (it.type === 'comment') body.appendChild(commentRow(it, r, span));
       }
       if (!f.events.length) {
+        const text = f.isObjectSheet
+          ? `No object events yet. Events here run once for every ${f.ownerName}, each copy on its own: use the Self column to mean "this ${f.ownerName}". Start with New event.`
+          : 'No events yet. An event is "when these conditions are true, do these actions". Start with New event.';
         body.appendChild(h('tr', { class: 'evg-emptyrow' }, h('td', { colspan: span },
-          h('div', { class: 'evg-sticky empty-note' }, 'No events yet. An event is "when these conditions are true, do these actions". Start with New event.'))));
+          h('div', { class: 'evg-sticky empty-note' }, text))));
       }
       body.appendChild(h('tr', { class: 'evg-row evg-new', dataset: { id: '#new', type: 'newrow' } },
         h('td', { class: 'evg-condcell' },
@@ -232,10 +235,14 @@ app.registerView({
     };
 
     const headerMenu = (c) => {
-      const f = app.frame;
+      const f = ops.sheet();
       const extra = Array.isArray(f.extraObjects) && f.extraObjects.includes(c.id);
       const items = [{ header: c.name }];
-      if (c.kind === 'object') {
+      if (c.kind === 'self') {
+        items.push({ label: c.hint || '', disabled: true });
+        items.push({ label: `${c.def.name} properties`, icon: 'gear', run: () => app.select({ kind: 'object', objectId: c.def.id, instances: [] }) });
+      } else if (c.kind === 'object') {
+        if (f.isObjectSheet || app.services.editObjectEvents) items.push({ label: 'Edit its object events', icon: 'events', run: () => app.call('editObjectEvents', c.id) });
         items.push({ label: 'Object properties', icon: 'gear', run: () => app.select({ kind: 'object', objectId: c.id, instances: [] }) });
         items.push({ label: 'Hide this column', disabled: !extra, run: () => ops.removeObjectColumn(c.id) });
         if (!extra) items.push({ label: 'Columns of placed or used objects always show', disabled: true });
@@ -269,12 +276,13 @@ app.registerView({
       render();
     };
     offs.push(app.on('project', toolbar.update));
+    offs.push(app.on('sheet', frameChanged));
 
     window.__eventideEvents = {
       view: 'events',
       columns: () => cols.map((c) => c.name),
       rows: () => [...scroller.querySelectorAll(ROW_SEL)].filter((tr) => !tr.dataset.id.startsWith('#')).map((tr) => {
-        const loc = ops.locate(app.frame.events, tr.dataset.id);
+        const loc = ops.locate(ops.sheet().events, tr.dataset.id);
         const it = loc && loc.item;
         if (!it) return null;
         if (it.type === 'group') return { type: 'group', id: it.id, name: it.name, active: it.active !== false, collapsed: !!it.collapsed };
@@ -287,6 +295,10 @@ app.registerView({
         return { type: 'event', id: it.id, number: Number(tr.dataset.number), enabled: it.enabled !== false, ...eventSummary(it), cells };
       }).filter(Boolean),
       selection: () => [...ops.selection.ids],
+      sheet: () => {
+        const f = ops.sheet();
+        return f && f.isObjectSheet ? { kind: 'object', name: f.ownerName, id: f.ownerId } : { kind: 'frame', name: f ? f.name : null };
+      },
     };
     const hook = window.__eventideEvents;
 

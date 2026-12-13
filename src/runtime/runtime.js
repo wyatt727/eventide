@@ -4,6 +4,7 @@ import { registry as defaultRegistry } from './registry.js';
 import { compile, evaluate, toNum } from './expr.js';
 import { makeRng, clamp, closestName } from './util.js';
 import { GamepadInput } from './gamepad.js';
+import { SELF_REF, isSelfName } from './project.js';
 
 const LOOP_LIMIT = 100000; // turns one "Start a loop" may run, so a typo can't freeze the game
 
@@ -61,6 +62,8 @@ export class EventContext {
     this.sol = new Map();
     this.current = new Map();
     this.createdFor = new Map();
+    // In an object's own events: the one copy running them ("Self"). Null in frame events.
+    this.self = rt.selfInst || null;
     const ctx = this;
     this.env = {
       call: (name, args) => rt.callExpression(name, args, ctx),
@@ -72,6 +75,10 @@ export class EventContext {
    * selections of its member objects put together, so picking through the group also picks the members.
    */
   get(defId) {
+    if (defId === SELF_REF) {
+      if (!this.self) return [];
+      return (this.sol.get(SELF_REF) || [this.self]).filter((i) => !i.dead);
+    }
     const g = this.rt.objectGroup(defId);
     if (g) {
       const out = [];
@@ -82,6 +89,10 @@ export class EventContext {
     return (s || this.rt.instancesOf(defId)).filter((i) => !i.dead);
   }
   set(defId, list) {
+    if (defId === SELF_REF) {
+      this.sol.set(SELF_REF, list.filter((i) => i === this.self));
+      return;
+    }
     const g = this.rt.objectGroup(defId);
     if (g) {
       for (const m of g.members) this.sol.set(m, list.filter((i) => i.defId === m));
@@ -107,6 +118,22 @@ export class EventContext {
   leave(objectId, inst, alias) {
     this.current.delete(objectId);
     if (alias) this.current.delete(inst.defId);
+  }
+  /** A copy of this context with the same selection, for one turn of "For each". */
+  fork() {
+    const c = new EventContext(this.rt, this.ev);
+    c.self = this.self;
+    for (const [k, v] of this.sol) c.sol.set(k, v.slice());
+    for (const [k, v] of this.current) c.current.set(k, v);
+    for (const [k, v] of this.createdFor) c.createdFor.set(k, v);
+    return c;
+  }
+  /**
+   * Key for state a condition keeps between ticks ("Every", "Only once", "Restrict"). In an object's own
+   * events each copy keeps its own, so ten enemies each get their own timer.
+   */
+  stateKey(id) {
+    return this.self ? `${id}|${this.self.uid}` : id;
   }
   /** Objects created by one action become the selection for the actions after it. */
   noteCreated(defId, inst, actionId) {
@@ -166,7 +193,9 @@ export class Runtime {
   error(msg) {
     const ev = this.currentEvent;
     const num = ev && this.eventNumbers ? this.eventNumbers.get(ev.id) : null;
-    if (num) msg = `${this.frame ? `${this.frame.name}, ` : ''}event ${num}: ${msg}`;
+    const owner = ev && this.eventOwners ? this.eventOwners.get(ev.id) : null;
+    if (num && owner) msg = `${owner.name} events, event ${num}: ${msg}`;
+    else if (num) msg = `${this.frame ? `${this.frame.name}, ` : ''}event ${num}: ${msg}`;
     const n = this.errors.get(msg) || 0;
     this.errors.set(msg, n + 1);
     if (n === 0) this.log('error', msg);
@@ -209,6 +238,9 @@ export class Runtime {
     this.eventState = new Map();
     this.collisionSpecs = new Map();
     this.eventNumbers = new Map();
+    this.eventOwners = new Map(); // event id -> object definition, for events in an object's own sheet
+    this.sheetDefs = [];
+    this.selfInst = null;
     this.loopEvents = [];
     this.loopStack = [];
     this.loopIndex = new Map();
@@ -221,6 +253,12 @@ export class Runtime {
     for (const o of Object.values(this.project.objects)) this.defsByName.set(o.name.toLowerCase(), o);
     this.buildObjectGroups();
     this.scanEvents(this.frame.events);
+    // Object events: every object with its own event sheet, in project order (the order they run in).
+    for (const def of Object.values(this.project.objects)) {
+      if (!Array.isArray(def.events) || !def.events.length) continue;
+      this.sheetDefs.push(def);
+      this.scanEvents(def.events, [], def, { n: 0 });
+    }
     for (const fi of this.frame.instances) {
       const def = this.project.objects[fi.objectId];
       if (!def) continue;
@@ -229,23 +267,37 @@ export class Runtime {
     if (this.hooks.frameChanged) this.hooks.frameChanged(this.frame, index);
   }
 
-  scanEvents(items, groups = []) {
+  /**
+   * Note groups, event numbers, loop events and collision pairs of an event list. `owner` is the object
+   * definition for an object's own events (null for frame events); each list is numbered from 1.
+   */
+  scanEvents(items, groups = [], owner = null, counter = null) {
+    const count = counter || { n: this.eventNumbers.size };
     for (const item of items || []) {
       if (item.type === 'group') {
         this.groupActive.set(item.id, item.active !== false);
-        this.scanEvents(item.events, [...groups, item]);
+        this.scanEvents(item.events, [...groups, item], owner, count);
       } else if (item.type === 'event') {
         // Same numbering as the event editor: every event in display order, groups included.
-        this.eventNumbers.set(item.id, this.eventNumbers.size + 1);
-        if (item.conditions.some((c) => c.code === 'on_loop' && !c.disabled)) this.loopEvents.push({ ev: item, groups });
+        this.eventNumbers.set(item.id, ++count.n);
+        if (owner) this.eventOwners.set(item.id, owner);
+        if (item.conditions.some((c) => c.code === 'on_loop' && !c.disabled)) this.loopEvents.push({ ev: item, groups, owner });
         for (const c of item.conditions) {
           if (c.code === 'collides' && c.params && c.params.other) {
-            const key = `${c.objectId}|${c.params.other}`;
-            if (!this.collisionSpecs.has(key)) this.collisionSpecs.set(key, { a: c.objectId, b: c.params.other, prev: new Set(), fresh: [] });
+            const a = this.ownerId(c.objectId, owner);
+            const b = this.ownerId(c.params.other, owner);
+            const key = `${a}|${b}`;
+            if (!this.collisionSpecs.has(key)) this.collisionSpecs.set(key, { a, b, prev: new Set(), fresh: [] });
           }
         }
       }
     }
+  }
+
+  /** "Self" stands for the owner object when collisions are tracked (they are tracked per object, not per copy). */
+  ownerId(id, owner) {
+    if (id !== SELF_REF) return id;
+    return owner ? owner.id : this.selfInst ? this.selfInst.defId : id;
   }
 
   gotoFrame(index) {
@@ -278,6 +330,7 @@ export class Runtime {
   defByRef(ref) {
     if (!ref) return null;
     if (typeof ref === 'object') return ref.isGroup ? null : ref;
+    if (ref === SELF_REF || (this.selfInst && isSelfName(ref))) return this.selfInst ? this.selfInst.def : null;
     return this.project.objects[ref] || this.defsByName.get(String(ref).toLowerCase()) || null;
   }
 
@@ -335,6 +388,7 @@ export class Runtime {
 
   /** Live instances of an object, or of every member of an object group. */
   instancesOf(defId) {
+    if (defId === SELF_REF) return this.selfInst && !this.selfInst.dead ? [this.selfInst] : [];
     const g = this.objectGroup(defId);
     if (g) {
       const out = [];
@@ -532,7 +586,10 @@ export class Runtime {
   }
 
   globalCtx() {
-    if (!this._globalCtx) this._globalCtx = new EventContext(this, null);
+    if (!this._globalCtx) {
+      this._globalCtx = new EventContext(this, null);
+      this._globalCtx.self = null; // "Self" falls back to the copy whose events are running (refInstance)
+    }
     return this._globalCtx;
   }
 
@@ -567,7 +624,20 @@ export class Runtime {
    * current condition or action is working on, else the first picked member, else the first live member.
    */
   refInstance(ctx, ref) {
+    // "Self" (in an object's own events): the copy running them.
+    const self = (ctx && ctx.self) || this.selfInst;
+    if (ref === SELF_REF || (self && isSelfName(ref))) {
+      if (!self) {
+        this.error('"Self" only works in an object\'s own events');
+        return null;
+      }
+      return self.dead ? null : self;
+    }
     const def = this.refTarget(ref);
+    if (!def && isSelfName(ref)) {
+      this.error('"Self" only works in an object\'s own events');
+      return null;
+    }
     if (!def) {
       if (ref && typeof ref === 'string') this.missingObject(ref);
       return null;
@@ -671,12 +741,42 @@ export class Runtime {
     this.updateCollisions();
     this.updateFrameEdges();
 
-    // 3. Events, top to bottom.
+    // 3. Events, top to bottom: the frame's events, then each object's own events (see runObjectEvents).
     this.runEvents(this.frame.events);
+    if (!this.ended) this.runObjectEvents();
 
     // 4. Remove destroyed instances, clear one-tick input.
     this.cleanup();
     this.input.endTick();
+  }
+
+  /**
+   * Object events (each object's own event sheet). Run order, fixed and documented in docs/OBJECT-EVENTS.md:
+   * after the frame's events, objects in project order (the order of the object list), and for each object
+   * every live copy in the order it was made. Each copy runs the whole sheet with "Self" meaning that copy.
+   * Copies made while object events run start running their own events on the next tick.
+   */
+  runObjectEvents() {
+    if (!this.sheetDefs.length || !this.instances) return;
+    const batches = this.sheetDefs.map((def) => [def, (this.byDef.get(def.id) || []).slice()]);
+    for (const [def, list] of batches) {
+      for (const inst of list) {
+        if (inst.dead) continue;
+        this.runSheet(def, inst);
+        if (this.ended || !this.instances) return;
+      }
+    }
+  }
+
+  /** Run `def`'s own events once for the copy `inst`. */
+  runSheet(def, inst) {
+    const outer = this.selfInst;
+    this.selfInst = inst;
+    try {
+      this.runEvents(def.events);
+    } finally {
+      this.selfInst = outer;
+    }
   }
 
   // ---------------------------------------------------------------- timed effects (fade, flash, timed destroy, shake)
@@ -754,19 +854,47 @@ export class Runtime {
       return;
     }
     const state = { name: key, index: 0, stop: false };
+    // A loop started from an object's own events runs that object's "On loop" events for the same copy.
+    const starter = this.selfInst && !this.selfInst.dead ? this.selfInst : null;
     this.loopStack.push(state);
     try {
       for (let i = 0; i < n && !state.stop && !this.ended; i++) {
         state.index = i;
         this.loopIndex.set(key, i);
-        for (const { ev, groups } of this.loopEvents) {
+        for (const { ev, groups, owner } of this.loopEvents) {
           if (ev.enabled === false || groups.some((g) => this.groupActive.get(g.id) === false)) continue;
-          this.runEvent(ev);
+          if (!owner) this.runAsFrameEvent(ev);
+          else if (starter && starter.def === owner) this.runEvent(ev);
+          else {
+            // An object's "On loop" event, started from somewhere else: it runs once for every live copy.
+            for (const inst of (this.byDef.get(owner.id) || []).slice()) {
+              if (inst.dead) continue;
+              const outer = this.selfInst;
+              this.selfInst = inst;
+              try {
+                this.runEvent(ev);
+              } finally {
+                this.selfInst = outer;
+              }
+              if (state.stop || this.ended) break;
+            }
+          }
           if (state.stop || this.ended) break;
         }
       }
     } finally {
       this.loopStack.pop();
+    }
+  }
+
+  /** Run a frame event from inside a loop (no "Self", even when an object's events started the loop). */
+  runAsFrameEvent(ev) {
+    const outer = this.selfInst;
+    this.selfInst = null;
+    try {
+      this.runEvent(ev);
+    } finally {
+      this.selfInst = outer;
     }
   }
 
@@ -828,6 +956,8 @@ export class Runtime {
         this.runEvent(item);
       }
       if (this.ended) return;
+      // A copy destroyed by its own events skips the rest of them.
+      if (this.selfInst && this.selfInst.dead) return;
     }
   }
 
@@ -845,37 +975,75 @@ export class Runtime {
     const ctx = new EventContext(this, ev);
     let hasOnce = false;
     let restrict = null;
+    const tests = [];
     for (const cond of ev.conditions) {
       if (cond.disabled) continue;
-      if (cond.code === 'once') {
-        hasOnce = true;
-        continue;
+      if (cond.code === 'once') hasOnce = true;
+      else if (cond.code === 'restrict') restrict = cond;
+      else tests.push(cond);
+    }
+    // "Only once" and "Restrict" decide once per tick, the first time every condition is true.
+    let gate = null;
+    const pass = (c) => {
+      if (gate === null) gate = this.eventGate(ev, c, hasOnce, restrict);
+      if (!gate) return false;
+      for (const act of ev.actions) {
+        if (act.disabled) continue;
+        this.runAction(act, c);
+        if (this.ended) break;
       }
-      if (cond.code === 'restrict') {
-        restrict = cond;
-        continue;
+      return true;
+    };
+    return this.runConditions(tests, 0, ctx, pass);
+  }
+
+  /**
+   * Test conditions from `i` on, then call `pass(ctx)` to run the actions. "For each instance of an object"
+   * runs everything after it once per picked copy, with only that copy picked; the turns run one after another,
+   * so a turn sees what the turns before it changed.
+   */
+  runConditions(tests, i, ctx, pass) {
+    for (; i < tests.length; i++) {
+      const cond = tests[i];
+      if (cond.code === 'for_each') {
+        const id = (cond.params || {}).object;
+        if (!id) {
+          this.error('"For each" has no object chosen');
+          return false;
+        }
+        let any = false;
+        for (const inst of ctx.get(id)) {
+          if (inst.dead) continue;
+          const turn = ctx.fork();
+          turn.set(id, [inst]);
+          if (this.runConditions(tests, i + 1, turn, pass)) any = true;
+          if (this.ended || (this.selfInst && this.selfInst.dead)) break;
+        }
+        return any;
       }
       if (!this.evalCondition(cond, ctx)) return false;
     }
+    return pass(ctx);
+  }
+
+  /** "Only once while true" and "Restrict actions": may the actions run this tick? */
+  eventGate(ev, ctx, hasOnce, restrict) {
     if (hasOnce) {
-      const st = this.eventState.get(ev.id) || {};
+      const key = ctx.stateKey(ev.id);
+      const st = this.eventState.get(key) || {};
       // Counted in totalTicks so "Set the timer" (which rewinds tick) cannot re-arm it.
       const fire = st.lastTrue !== this.totalTicks - 1;
       st.lastTrue = this.totalTicks;
-      this.eventState.set(ev.id, st);
+      this.eventState.set(key, st);
       if (!fire) return false;
     }
     if (restrict) {
       // "Restrict actions for N seconds": after the actions run, the event waits N seconds before it can run again.
       const wait = Math.max(0, this.num((restrict.params || {}).seconds, ctx)) * this.fps;
-      const st = this.condState.get(restrict.id);
+      const key = ctx.stateKey(restrict.id);
+      const st = this.condState.get(key);
       if (st && this.totalTicks - st.at < wait - 1e-6) return false;
-      this.condState.set(restrict.id, { at: this.totalTicks });
-    }
-    for (const act of ev.actions) {
-      if (act.disabled) continue;
-      this.runAction(act, ctx);
-      if (this.ended) break;
+      this.condState.set(key, { at: this.totalTicks });
     }
     return true;
   }

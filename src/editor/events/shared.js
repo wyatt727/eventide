@@ -12,6 +12,8 @@ import { otherEventObjects, targetIcon, frameColumns } from './columns.js';
 import { objectGroupList, groupLabel } from '../object-groups.js';
 import { defFitsTarget } from './pickers.js';
 import * as ops from './ops.js';
+import { sheetOwner, setSheet } from './sheet.js';
+import { hasObjectEvents, objectEventCount } from '../../runtime/index.js';
 
 const EVENT_VIEWS = new Set(['events', 'eventlist']);
 const inEventView = () => !!app.project && EVENT_VIEWS.has(app.view);
@@ -32,16 +34,45 @@ function newGroupFromSelection() {
  * kind: 'events' | 'eventlist'
  */
 export function eventToolbar(kind) {
+  // One list for every event sheet: the frames, then the objects that have their own events.
   const frameSel = h('select', {
-    class: 'input ev-frame-select', title: 'Frame whose events you are editing', 'aria-label': 'Frame',
-    onchange: () => app.setFrame(Number(frameSel.value)),
+    class: 'input ev-frame-select', title: 'Which events you are editing: a frame\'s, or one object\'s own events', 'aria-label': 'Events of',
+    onchange: () => {
+      const v = frameSel.value;
+      if (v === 'pick') {
+        update();
+        pickObjectSheet();
+      } else if (v.startsWith('o:')) setSheet(v.slice(2));
+      else {
+        setSheet(null);
+        app.setFrame(Number(v.slice(2)));
+      }
+    },
   });
+  const note = h('span', { class: 'ev-sheet-note', hidden: true });
+  const back = h('button', {
+    class: 'btn small ev-sheet-back', hidden: true, dataset: { action: 'back-to-frame' }, title: 'Go back to the frame\'s events',
+    onclick: () => setSheet(null),
+  }, icon('left', 14), 'Frame events');
   const update = () => {
     clear(frameSel);
-    (app.project ? app.project.frames : []).forEach((f, i) => frameSel.appendChild(h('option', { value: String(i), selected: i === app.frameIndex }, `${i + 1}. ${f.name}`)));
-    frameSel.value = String(app.frameIndex);
+    const owner = sheetOwner();
+    const p = app.project;
+    (p ? p.frames : []).forEach((f, i) => frameSel.appendChild(h('option', { value: `f:${i}` }, `${i + 1}. ${f.name}`)));
+    const objs = p ? Object.values(p.objects).filter((d) => hasObjectEvents(d) || (owner && d.id === owner.id)) : [];
+    if (objs.length) {
+      frameSel.appendChild(h('optgroup', { label: 'Object events' }, objs.map((d) => {
+        const n = objectEventCount(d);
+        return h('option', { value: `o:${d.id}` }, `${d.name} (${n} event${n === 1 ? '' : 's'})`);
+      })));
+    }
+    if (p && Object.keys(p.objects).length) frameSel.appendChild(h('option', { value: 'pick' }, 'Edit an object\'s events...'));
+    frameSel.value = owner ? `o:${owner.id}` : `f:${app.frameIndex}`;
+    note.hidden = !owner;
+    back.hidden = !owner;
+    note.textContent = owner ? `Runs once for each ${owner.name}. Self = that copy.` : '';
+    el.classList.toggle('ev-object-sheet', !!owner);
   };
-  update();
   const tbtn = (label, ic, title, run, data) => h('button', { class: 'btn small', title, dataset: { action: data }, onclick: run }, icon(ic, 14), label);
   const switchBtn = (id, label, ic) => h('button', {
     class: ['btn small', kind === id && 'on'], 'aria-pressed': kind === id ? 'true' : 'false', dataset: { action: `view-${id}` },
@@ -53,14 +84,31 @@ export function eventToolbar(kind) {
     tbtn('Comment', 'comment', 'New comment', () => app.run('events.newComment'), 'new-comment'),
     tbtn('Templates', 'template', 'Save rows as a template, or insert one you saved', (e) => showMenu(templateMenu(), { anchor: e.currentTarget }), 'templates'),
     h('span', { class: 'sep' }),
-    h('span', { class: 'label' }, 'Frame'), frameSel,
+    h('span', { class: 'label' }, 'Events of'), frameSel, back, note,
     h('span', { class: 'sep' }),
     h('button', { class: 'icon-btn', title: 'Expand all groups', 'aria-label': 'Expand all groups', onclick: () => setAllCollapsed(false) }, icon('chevronDown', 15)),
     h('button', { class: 'icon-btn', title: 'Collapse all groups', 'aria-label': 'Collapse all groups', onclick: () => setAllCollapsed(true) }, icon('chevronRight', 15)),
     kind === 'events' ? tbtn('Object column', 'plus', 'Show another object as a column', addColumnFlow, 'add-column') : null,
     h('span', { class: 'spacer', style: { flex: '1' } }),
     h('span', { class: 'ev-switch', role: 'group', 'aria-label': 'Event view' }, switchBtn('events', 'Grid', 'grid'), switchBtn('eventlist', 'List view', 'list')));
+  update();
   return { el, update };
+}
+
+/** Choose an object and open its own events. */
+export async function pickObjectSheet() {
+  const p = app.project;
+  if (!p) return;
+  const items = Object.values(p.objects)
+    .filter((d) => !app.objectType(d) || app.objectType(d).inEvents !== false)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((d) => {
+      const n = objectEventCount(d);
+      return { id: d.id, label: d.name, hint: n ? `${n} event${n === 1 ? '' : 's'}` : 'No object events yet', icon: targetIcon(d.id, 16), group: n ? 'Have object events' : 'Other objects' };
+    })
+    .sort((a, b) => (a.group === b.group ? 0 : a.group === 'Have object events' ? -1 : 1));
+  const id = await chooseDialog('Edit an object\'s own events', items, { width: 420, placeholder: 'Type to filter objects', emptyText: 'No objects match.' });
+  if (id) app.call('editObjectEvents', id);
 }
 
 /** The toolbar's Templates menu. */
@@ -76,7 +124,7 @@ export function templateMenu() {
 }
 
 function setAllCollapsed(collapsed) {
-  const f = app.frame;
+  const f = ops.sheet();
   if (!f) return;
   let any = false;
   walkEvents(f.events, (it) => {
@@ -90,8 +138,8 @@ function setAllCollapsed(collapsed) {
 
 export async function addColumnFlow() {
   const p = app.project;
-  const others = otherEventObjects(p, app.frame);
-  const shown = new Set(frameColumns(p, app.frame).map((c) => c.id));
+  const others = otherEventObjects(p, ops.sheet());
+  const shown = new Set(frameColumns(p, ops.sheet()).map((c) => c.id));
   const groups = objectGroupList(p).filter((g) => !shown.has(g.id));
   if (!others.length && !groups.length) {
     app.status('Every object and object group already has a column here.');
@@ -178,7 +226,7 @@ export function startRowDrag(e, id, host, rowSel) {
       if (!drop) return;
       if (!ops.selection.ids.has(id)) ops.setSelection([id], id);
       if (drop.pos === 'end') {
-        const f = app.frame;
+        const f = ops.sheet();
         const last = f.events[f.events.length - 1];
         if (last && !dragIds.has(last.id)) ops.moveItems(ids, last.id, 'after');
       } else ops.moveItems(ids, drop.targetId, drop.pos);
@@ -230,7 +278,7 @@ export function conditionMenu(ev, cond) {
   return [
     { header: describeCondition(app.project, cond) },
     { label: 'Edit...', icon: 'pencil', run: () => ops.flowEditCondition(ev.id, cond.id) },
-    { label: 'Negate (NOT)', checked: !!cond.negate, run: () => ops.updateCondition(ev.id, cond.id, { negate: !cond.negate }, cond.negate ? 'Remove NOT' : 'Negate condition') },
+    registry.conditions.get(cond.code) && registry.conditions.get(cond.code).noNegate ? null : { label: 'Negate (NOT)', checked: !!cond.negate, run: () => ops.updateCondition(ev.id, cond.id, { negate: !cond.negate }, cond.negate ? 'Remove NOT' : 'Negate condition') },
     { label: cond.disabled ? 'Enable' : 'Disable', icon: cond.disabled ? 'eye' : 'eyeOff', run: () => ops.updateCondition(ev.id, cond.id, { disabled: !cond.disabled }, cond.disabled ? 'Enable condition' : 'Disable condition') },
     '-',
     { label: 'Insert condition...', icon: 'plus', run: () => ops.flowInsertCondition(ev.id, cond.id) },
@@ -346,7 +394,7 @@ export function itemMenu(item) {
 // ---------------------------------------------------------------- view commands
 /** Handle the app's edit commands for both event views. Returns false for anything else. */
 export function eventViewCommand(id, visibleIds) {
-  const f = app.frame;
+  const f = ops.sheet();
   if (!f) return false;
   switch (id) {
     case 'copy':

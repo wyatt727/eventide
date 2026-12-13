@@ -135,3 +135,22 @@ body.previewing .shell { filter: saturate(0.6); }
 .ext-result { font-family: var(--mono); font-size: 12px; min-height: 18px; }
 .ext-result.ok { color: var(--good); }
 .ext-result.bad { color: var(--bad); }
+
+/* ------------------------------------------------------------ Duplicate / Clone grid dialog (1.5) */
+.dlg-backdrop:has(> .grid-dlg) { background: rgba(5, 8, 14, 0.18); align-items: flex-end; justify-content: flex-end; }
+.grid-dlg-body { display: flex; flex-direction: column; gap: 10px; }
+.grid-intro, .grid-note { margin: 0; }
+.grid-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; }
+.grid-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.grid-field .hint { font-size: 11px; }
+.grid-label { font-weight: 600; font-size: 12px; }
+.grid-stepper { display: flex; align-items: stretch; gap: 4px; }
+.grid-stepper .grid-step { flex: none; min-width: 34px; padding: 0 6px; justify-content: center; }
+.grid-stepper .grid-num { width: 100%; min-width: 0; text-align: center; }
+.grid-summary { font-weight: 600; color: var(--accent-2); }
+.grid-summary.error { color: var(--bad); }
+html.touch .grid-stepper .grid-step { min-width: 44px; min-height: 44px; }
+html.touch .grid-stepper .grid-num { min-height: 44px; font-size: 16px; }
+@media (max-width: 520px) {
+  .dlg-backdrop:has(> .grid-dlg) { align-items: flex-end; justify-content: center; }
+}

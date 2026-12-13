@@ -9,6 +9,7 @@ import { exprField } from './expr-editor.js';
 import { targetName, BACKDROP_REF, lineOwner } from './describe.js';
 import { objectGroupList, groupLabel } from '../object-groups.js';
 import { frameColumns } from './columns.js';
+import { sheet, SELF_REF } from './sheet.js';
 
 const OP_LABELS = { '=': '= equal to', '!=': '!= different from', '<': '< less than', '<=': '<= less or equal', '>': '> greater than', '>=': '>= greater or equal' };
 
@@ -30,7 +31,7 @@ function objectOptions(frame) {
 }
 
 /** Sensible starting values for a new condition/action. */
-export function defaultParams(def, { frame = app.frame, objectId = null } = {}) {
+export function defaultParams(def, { frame = sheet(), objectId = null } = {}) {
   const p = app.project;
   const out = {};
   for (const param of def.params || []) {
@@ -46,7 +47,7 @@ export function defaultParams(def, { frame = app.frame, objectId = null } = {}) 
         }
         case 'objectOptional': v = ''; break;
         case 'frame': {
-          const i = p.frames.indexOf(frame);
+          const i = p.frames.indexOf(frame && frame.isObjectSheet ? app.frame : frame);
           const f = p.frames[i + 1] || p.frames[0];
           v = f ? f.id : '';
           break;
@@ -201,7 +202,7 @@ function paramEditor(param, value, ctx) {
       const groups = groupsOf(frame);
       if (!groups.length) {
         current = value || '';
-        return { el: h('div', { class: 'hint' }, 'This frame has no groups yet. Make one with "New group" first.'), get: () => current, validate: () => (current ? null : 'There is no group to choose.') };
+        return { el: h('div', { class: 'hint' }, `${frame && frame.isObjectSheet ? 'These object events have' : 'This frame has'} no groups yet. Make one with "New group" first.`), get: () => current, validate: () => (current ? null : 'There is no group to choose.') };
       }
       if (!value) current = groups[0].id;
       return simple(select(groups.map((g) => [g.id, g.name]), current, set));
@@ -233,7 +234,10 @@ function paramEditor(param, value, ctx) {
       const opts = [];
       if (param.type === 'objectOptional') opts.push(['', '(none)']);
       if (param.type === 'collider') opts.push([BACKDROP_REF, 'Backdrop obstacles (any)']);
-      opts.push({ group: 'In this frame', options: inFrame.map((d) => [d.id, d.name]) });
+      // In an object's own events, "Self" is the copy running them. It can't be created (it already exists).
+      const objectSheet = frame && frame.isObjectSheet;
+      if (objectSheet && !param.create) opts.push({ group: 'This object', options: [[SELF_REF, `Self (this ${frame.ownerName})`]] });
+      opts.push({ group: objectSheet ? 'Used here' : 'In this frame', options: inFrame.map((d) => [d.id, d.name]) });
       opts.push({ group: 'Other objects', options: rest.map((d) => [d.id, d.name]) });
       // An object group can be tested or acted on, but not created: "Create" and "Launch" need one object.
       if (!param.create) opts.push({ group: 'Object groups', options: objectGroupList(p).map((g) => [g.id, groupLabel(g)]) });
@@ -277,7 +281,7 @@ function paramEditor(param, value, ctx) {
  * item: { objectId, code, params, negate }; opts: { kind: 'condition'|'action', frame, isNew }
  * Resolves to { params, negate } or null when cancelled. Skips the dialog when there is nothing to ask.
  */
-export function editParams(def, item, { kind = 'condition', frame = app.frame, isNew = false } = {}) {
+export function editParams(def, item, { kind = 'condition', frame = sheet(), isNew = false } = {}) {
   const params = { ...defaultParams(def, { frame, objectId: item.objectId }), ...(item.params || {}) };
   const list = def.params || [];
   if (!list.length && (kind === 'action' || isNew)) return Promise.resolve({ params: {}, negate: !!item.negate });
@@ -292,7 +296,7 @@ export function editParams(def, item, { kind = 'condition', frame = app.frame, i
     form.appendChild(h('div', { class: ['field', `field-${param.type}`] }, h('label', { class: 'field-label' }, param.label || param.key), ed.el, err));
   }
   let negateBox = null;
-  if (kind === 'condition') {
+  if (kind === 'condition' && !def.noNegate) {
     negateBox = h('input', { type: 'checkbox', checked: !!item.negate });
     form.appendChild(h('label', { class: 'field field-bool ev-negate' }, negateBox, h('span', null, 'Negate (true when this is NOT the case)')));
   }

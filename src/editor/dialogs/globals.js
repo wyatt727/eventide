@@ -4,7 +4,7 @@ import { app } from '../app.js';
 import { h, clear } from '../dom.js';
 import { icon } from '../icons.js';
 import { openDialog } from '../ui/dialogs.js';
-import { registry } from '../../runtime/index.js';
+import { registry, eventHolders } from '../../runtime/index.js';
 import { walkEvents } from '../../runtime/util.js';
 
 const NAME_RE = /^[A-Za-z_][\w ]{0,31}$/;
@@ -24,7 +24,7 @@ export function renameGlobalRefs(project, kind, oldName, newName) {
       else if ((p.type === 'expr' || p.type === 'sexpr') && typeof v === 'string') item.params[p.key] = v.replace(re, `${fnName}("${newName}")`);
     }
   };
-  for (const f of project.frames) {
+  for (const f of eventHolders(project)) {
     walkEvents(f.events, (item) => {
       for (const c of item.conditions || []) fix(c, registry.conditions);
       for (const a of item.actions || []) fix(a, registry.actions);

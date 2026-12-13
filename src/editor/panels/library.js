@@ -7,7 +7,8 @@ import { icon } from '../icons.js';
 import { contextMenu, showMenu } from '../ui/menu.js';
 import { drawObjectIcon } from '../scene.js';
 import { registry, frameObjectIds } from '../../runtime/index.js';
-import { createObject, renameObject, duplicateObject, deleteObject } from '../ops.js';
+import { createObject, renameObject, deleteObject } from '../ops.js';
+import { objectEventCount } from '../../runtime/index.js';
 
 export const OBJECT_MIME = 'application/x-eventide-object';
 const SCOPE_KEY = 'eventide.library.scope';
@@ -20,6 +21,21 @@ function placeObject(defId) {
   app.call('placeObject', defId);
 }
 
+/** A small badge on objects that have their own events (click: open them). */
+function eventsBadge(def) {
+  const n = objectEventCount(def);
+  if (!n) return null;
+  return h('button', {
+    class: 'obj-ev-badge', type: 'button', dataset: { action: 'object-events' },
+    title: `${def.name} has ${n} event${n === 1 ? '' : 's'} of its own (run once for each copy). Click to edit them.`,
+    'aria-label': `Edit ${def.name} events (${n})`,
+    onclick: (e) => {
+      e.stopPropagation();
+      app.call('editObjectEvents', def.id);
+    },
+  }, icon('events', 12), String(n));
+}
+
 function itemMenu(defId) {
   const def = app.objectDef(defId);
   if (!def) return null;
@@ -30,8 +46,10 @@ function itemMenu(defId) {
     { label: 'Properties', icon: 'gear', run: () => app.select({ kind: 'object', objectId: defId }) },
     '-',
     { label: 'Rename...', icon: 'pencil', shortcut: 'F2', run: () => renameObject(defId) },
-    { label: 'Duplicate', icon: 'copy', run: () => duplicateObject(defId) },
+    { label: 'Clone object...', icon: 'clone', run: () => app.call('cloneObject', defId) },
     { label: 'Delete object', icon: 'trash', shortcut: 'Delete', danger: true, run: () => deleteObject(defId) },
+    '-',
+    { label: objectEventCount(def) ? `Edit object events (${objectEventCount(def)})` : 'Edit object events', icon: 'events', run: () => app.call('editObjectEvents', defId) },
   ];
 }
 
@@ -129,6 +147,7 @@ function mount(body, { tools } = {}) {
       }, canvas,
       h('div', { class: 'lib-text' }, h('span', { class: 'lib-name' }, def.name), h('span', { class: 'lib-type' }, t ? t.name : `${def.type} (missing extension)`)),
       n ? h('span', { class: 'lib-count', title: `Placed ${n} time${n === 1 ? '' : 's'} in this frame` }, `x${n}`) : null,
+      eventsBadge(def),
       // Touch screens cannot drag from the library or double-click reliably: a visible button places it.
       h('button', {
         class: 'icon-btn lib-place', title: `Place ${def.name} in this frame`, 'aria-label': `Place ${def.name} in this frame`,

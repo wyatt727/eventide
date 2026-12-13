@@ -6,7 +6,8 @@ import { icon } from '../icons.js';
 import { contextMenu } from '../ui/menu.js';
 import { drawObjectIcon } from '../scene.js';
 import { renameFrame, duplicateFrame, deleteFrame, moveFrame, newFrameAt } from '../frame-ops.js';
-import { renameObject, duplicateObject, deleteObject } from '../ops.js';
+import { renameObject, deleteObject } from '../ops.js';
+import { objectEventCount } from '../../runtime/index.js';
 
 const FRAME_MIME = 'application/x-eventide-frame';
 
@@ -51,8 +52,10 @@ function objectMenu(defId) {
     type && type.hasAnimations ? { label: 'Edit animations...', icon: 'film', run: () => app.call('openSpriteEditor', defId) } : null,
     '-',
     { label: 'Rename...', icon: 'pencil', run: () => renameObject(defId) },
-    { label: 'Duplicate', icon: 'copy', run: () => duplicateObject(defId) },
+    { label: 'Clone object...', icon: 'clone', run: () => app.call('cloneObject', defId) },
     { label: 'Delete object', icon: 'trash', danger: true, run: () => deleteObject(defId) },
+    '-',
+    { label: objectEventCount(def) ? `Edit object events (${objectEventCount(def)})` : 'Edit object events', icon: 'events', run: () => app.call('editObjectEvents', defId) },
   ];
 }
 
@@ -193,7 +196,8 @@ function mount(body, { tools } = {}) {
             app.setView('frame');
             app.select({ kind: 'instances', instances: ids, objectId: id });
           }),
-        }, canvas, h('span', { class: 'ws-name' }, def.name), counts.get(id) > 1 ? h('span', { class: 'ws-meta' }, `x${counts.get(id)}`) : null);
+        }, canvas, h('span', { class: 'ws-name' }, def.name), counts.get(id) > 1 ? h('span', { class: 'ws-meta' }, `x${counts.get(id)}`) : null,
+        objectEventCount(def) ? h('span', { class: 'ws-meta ws-evcount', title: `${objectEventCount(def)} object event${objectEventCount(def) === 1 ? '' : 's'} (run once for each copy)` }, icon('events', 11), String(objectEventCount(def))) : null);
         contextMenu(objRow, () => objectMenu(id));
         tree.appendChild(objRow);
       }

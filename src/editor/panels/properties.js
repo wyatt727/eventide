@@ -6,9 +6,9 @@ import { h, clear, rafThrottle, isTypingTarget } from '../dom.js';
 import { icon } from '../icons.js';
 import { buildForm, section, setPath, getPath } from '../ui/widgets.js';
 import { drawObjectIcon, makeEditorInstance, instanceBounds } from '../scene.js';
-import { registry } from '../../runtime/index.js';
+import { registry, objectEventCount } from '../../runtime/index.js';
 import { LETTERS, deepClone, walkEvents } from '../../runtime/util.js';
-import { renameObject, objectNameProblem, objectUsage, duplicateObject, deleteObject } from '../ops.js';
+import { renameObject, objectNameProblem, objectUsage, deleteObject } from '../ops.js';
 import { setInstanceScale } from '../frame-resize.js';
 import { objectGroupList, groupsOfObject, setMembership } from '../object-groups.js';
 import { groupBadge } from '../events/columns.js';
@@ -87,7 +87,10 @@ function stat(label, value) {
 }
 
 function buttons(...items) {
-  return h('div', { class: 'props-buttons' }, items.filter(Boolean).map(([label, ic, run, extra = {}]) => h('button', { class: ['btn', 'small', extra.danger && 'danger'], type: 'button', onclick: run, title: extra.title }, ic ? icon(ic, 14) : null, label)));
+  return h('div', { class: 'props-buttons' }, items.filter(Boolean).map(([label, ic, run, extra = {}]) => h('button', {
+    class: ['btn', 'small', extra.danger && 'danger', extra.primary && 'primary'], type: 'button', onclick: run, title: extra.title,
+    dataset: extra.action ? { action: extra.action } : undefined,
+  }, ic ? icon(ic, 14) : null, label)));
 }
 
 // ---------------------------------------------------------------- the panel
@@ -286,6 +289,14 @@ function mount(body) {
       root.appendChild(section('Object groups', groupsBox(def), { id: 'props.obj.groups' }));
       root.appendChild(section('Alterable values', valuesTable(def), { id: 'props.obj.values' }));
       root.appendChild(section('Alterable texts', stringsTable(def), { id: 'props.obj.strings', open: false }));
+
+      // -- the object's own events (run once for each copy, "Self" = that copy)
+      const nEv = objectEventCount(def);
+      root.appendChild(section(nEv ? `Object events (${nEv})` : 'Object events', h('div', null,
+        h('div', { class: 'hint' }, nEv
+          ? `${nEv} event${nEv === 1 ? '' : 's'} of its own. They run once for each copy of "${def.name}", each copy on its own ("Self" means that copy).`
+          : `Events that belong to "${def.name}" itself. They run once for each copy, each on its own ("Self" means that copy), and travel with the object when you clone it.`),
+        buttons(['Edit object events', 'events', () => app.call('editObjectEvents', id), { primary: true, action: 'edit-object-events' }])), { id: 'props.obj.events' }));
     }
 
     // -- usage
@@ -308,7 +319,7 @@ function mount(body) {
     }
     usage.appendChild(buttons(
       app.services.placeObject ? ['Place in this frame', 'target', () => app.call('placeObject', id)] : null,
-      ['Duplicate', 'copy', () => duplicateObject(id)],
+      ['Clone object...', 'clone', () => app.call('cloneObject', id), { action: 'clone-object' }],
       ['Delete', 'trash', () => deleteObject(id), { danger: true }],
     ));
     root.appendChild(section('Usage', usage, { id: 'props.obj.usage', open: !shared }));

@@ -183,3 +183,14 @@
 .tpl-lib-desc { color: var(--text-2); white-space: pre-wrap; }
 .tpl-lib-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
 .touch .tpl-lib-actions .btn { min-height: 36px; }
+
+/* ------------------------------------------------------------ object events (1.5) */
+.ev-ticon.self { position: relative; color: var(--accent); }
+.ev-ticon.self::after {
+  content: ''; position: absolute; inset: -2px; border: 1.5px dashed var(--accent); border-radius: 4px; pointer-events: none;
+}
+.evg-colhead.self { background: var(--accent-soft) !important; }
+.ev-object-sheet .ev-frame-select { border-color: var(--accent); }
+.ev-sheet-note { color: var(--accent-2); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.ev-sheet-back { flex: none; }
+.ev-sheet-note[hidden], .ev-sheet-back[hidden] { display: none !important; }

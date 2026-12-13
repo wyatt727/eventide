@@ -9,6 +9,9 @@ import { pickTarget, pickCondition, pickAction, defFitsTarget } from './pickers.
 import { isGroupRef } from '../object-groups.js';
 import { editParams } from './params.js';
 import { targetName } from './describe.js';
+import { sheet, commitSheet, sheetOwner, SELF_REF } from './sheet.js';
+
+export { sheet, commitSheet, SELF_REF };
 
 // ---------------------------------------------------------------- selection (shared by both views)
 export const selection = { ids: new Set(), anchor: null };
@@ -20,7 +23,7 @@ export function setSelection(ids, anchor = null) {
 }
 
 export function pruneSelection() {
-  const f = app.frame;
+  const f = sheet();
   if (!f) return;
   const live = new Set();
   walkEvents(f.events, (it) => live.add(it.id));
@@ -103,13 +106,16 @@ export function cloneWithNewIds(items) {
   return copy;
 }
 
-/** Commit a change to the current frame's events. fn(frame, project) */
+/**
+ * Commit a change to the event list the editor shows (the frame's events or an object's own events).
+ * fn(holder, project): holder has .events and .extraObjects.
+ */
 export function commitFrame(label, fn) {
-  return app.commit(label, (p) => fn(p.frames[app.frameIndex], p));
+  return commitSheet(label, fn);
 }
 
 /** The selected items, in display order, dropping items whose group is also selected. */
-export function selectedItems(frame = app.frame) {
+export function selectedItems(frame = sheet()) {
   if (!frame) return [];
   const items = flatten(frame.events).filter((r) => selection.ids.has(r.item.id)).map((r) => r.item);
   return topLevelOnly(frame.events, items);
@@ -152,7 +158,7 @@ export function deleteItems(ids, label = 'Delete events') {
 
 /** Move items before/after a target item, or into a group ('into'). */
 export function moveItems(ids, targetId, pos = 'before') {
-  const f = app.frame;
+  const f = sheet();
   const moving = new Set(ids);
   if (moving.has(targetId) || isInside(f.events, targetId, moving)) return false;
   commitFrame('Move events', (fr) => {
@@ -189,7 +195,7 @@ export function setEnabled(ids, enabled) {
 
 /** Wrap sibling items into a new group (siblings of the first selected item). */
 export function wrapInGroup(ids, name = 'New group') {
-  const f = app.frame;
+  const f = sheet();
   const first = locate(f.events, ids[0]);
   if (!first) return null;
   const siblings = new Set(first.list.filter((it) => ids.includes(it.id)).map((it) => it.id));
@@ -290,11 +296,11 @@ export function moveAction(eventId, actId, delta) {
 
 // ---------------------------------------------------------------- clipboard
 export function copyItems(ids, { cut = false } = {}) {
-  const f = app.frame;
+  const f = sheet();
   const items = ids ? flatten(f.events).filter((r) => ids.includes(r.item.id)).map((r) => r.item) : selectedItems(f);
   const top = topLevelOnly(f.events, items);
   if (!top.length) return false;
-  app.clipboard = { kind: 'events', data: deepClone(top) };
+  app.clipboard = { kind: 'events', data: deepClone(top), selfOwner: clipOwner() };
   if (cut) deleteItems(top.map((i) => i.id), 'Cut events');
   app.status(`${cut ? 'Cut' : 'Copied'} ${top.length} item${top.length === 1 ? '' : 's'}`);
   return true;
@@ -306,7 +312,7 @@ export function canPaste() {
 
 export function pasteItems({ afterId = null, intoGroupId = null } = {}) {
   if (!canPaste()) return false;
-  const items = cloneWithNewIds(app.clipboard.data);
+  const items = fitSelf(cloneWithNewIds(app.clipboard.data), app.clipboard.selfOwner);
   insertItems(items, { afterId, intoGroupId, label: 'Paste events' });
   app.status(`Pasted ${items.length} item${items.length === 1 ? '' : 's'}`);
   return true;
@@ -314,7 +320,7 @@ export function pasteItems({ afterId = null, intoGroupId = null } = {}) {
 
 /** Duplicate the given items (or the selection) right after the last one. */
 export function duplicateItems(ids = null) {
-  const f = app.frame;
+  const f = sheet();
   const items = ids ? topLevelOnly(f.events, flatten(f.events).filter((r) => ids.includes(r.item.id)).map((r) => r.item)) : selectedItems(f);
   if (!items.length) return false;
   insertItems(cloneWithNewIds(items), { afterId: items[items.length - 1].id, label: 'Duplicate events' });
@@ -336,13 +342,13 @@ export function removeObjectColumn(objectId) {
 }
 
 export function copyCondition(cond) {
-  app.clipboard = { kind: 'condition', data: deepClone(cond) };
+  app.clipboard = { kind: 'condition', data: deepClone(cond), selfOwner: clipOwner() };
   app.status('Copied the condition');
 }
 
 export function pasteCondition(eventId) {
   if (!app.clipboard || app.clipboard.kind !== 'condition') return false;
-  const c = { ...deepClone(app.clipboard.data), id: uid('c') };
+  const c = fitSelf([{ type: 'event', conditions: [{ ...deepClone(app.clipboard.data), id: uid('c') }], actions: [] }], app.clipboard.selfOwner)[0].conditions[0];
   commitFrame('Paste condition', (f) => {
     const ev = withEvent(f, eventId);
     if (ev) ev.conditions.push(c);
@@ -351,18 +357,19 @@ export function pasteCondition(eventId) {
 }
 
 export function copyAction(act) {
-  app.clipboard = { kind: 'action', data: deepClone(act) };
+  app.clipboard = { kind: 'action', data: deepClone(act), selfOwner: clipOwner() };
   app.status('Copied the action');
 }
 
 /** Paste a copied action into an event; when a column is given the action moves to that object if it fits. */
 export function pasteAction(eventId, objectId = null) {
   if (!app.clipboard || app.clipboard.kind !== 'action') return false;
-  const a = { ...deepClone(app.clipboard.data), id: uid('a') };
+  const a = fitSelf([{ type: 'event', conditions: [], actions: [{ ...deepClone(app.clipboard.data), id: uid('a') }] }], app.clipboard.selfOwner)[0].actions[0];
   if (objectId && objectId !== a.objectId) {
     const def = registry.actions.get(a.code);
-    const src = app.project.objects[a.objectId];
-    const dst = app.project.objects[objectId];
+    const objOf = (id) => (id === SELF_REF ? sheetOwner() : app.project.objects[id]);
+    const src = objOf(a.objectId);
+    const dst = objOf(objectId);
     // Moving to or from an object group: the action must fit every object of the group.
     const viaGroup = isGroupRef(app.project, objectId) || isGroupRef(app.project, a.objectId);
     const fits = viaGroup ? !!def && defFitsTarget(def, objectId) : !!def && !!dst && !(src && src.type !== dst.type && !registry.appliesTo(def, dst.type));
@@ -377,6 +384,35 @@ export function pasteAction(eventId, objectId = null) {
     if (ev) ev.actions.push(a);
   });
   return true;
+}
+
+/** The object whose own events are shown (its id), for remembering where copied lines came from. */
+function clipOwner() {
+  const def = sheetOwner();
+  return def ? def.id : null;
+}
+
+/**
+ * Lines copied from an object's own events say "Self". Pasted into frame events (where there is no Self),
+ * Self becomes that object. Pasted into another object's events, Self stays Self (that object's copy).
+ */
+function fitSelf(items, ownerId) {
+  if (sheetOwner() || !ownerId || !app.project.objects[ownerId]) return items;
+  const name = app.project.objects[ownerId].name;
+  const swap = (v) => (v === SELF_REF ? ownerId : typeof v === 'string' ? selfToName(v, name) : v);
+  walkEvents(items, (it) => {
+    for (const line of [...(it.conditions || []), ...(it.actions || [])]) {
+      line.objectId = swap(line.objectId);
+      for (const k of Object.keys(line.params || {})) line.params[k] = swap(line.params[k]);
+    }
+  });
+  return items;
+}
+
+/** "Self" written as an object in an expression (X("Self"), Distance("Player", "Self")) becomes the object's name. */
+export function selfToName(text, name) {
+  if (typeof text !== 'string' || !/"self"/i.test(text)) return text;
+  return text.replace(/([(,]\s*)"self"(?=\s*[,)])/gi, (m, pre) => `${pre}${JSON.stringify(name)}`);
 }
 
 // ---------------------------------------------------------------- flows with dialogs
@@ -394,14 +430,14 @@ async function buildCondition(target = null) {
 
 /** New event: pick the first condition, then insert it. opts: { afterId, beforeId, intoGroupId, target } */
 export async function flowNewEvent(opts = {}) {
-  if (!app.frame) return null;
+  if (!sheet()) return null;
   const cond = await buildCondition(opts.target || null);
   if (!cond) return null;
   const ev = newEvent([cond], []);
   let place = opts;
   if (opts.atEnd) place = {};
   else if (!opts.afterId && !opts.beforeId && !opts.intoGroupId && selection.anchor) {
-    const loc = locate(app.frame.events, selection.anchor);
+    const loc = locate(sheet().events, selection.anchor);
     if (loc) place = loc.item.type === 'group' && !loc.item.collapsed ? { intoGroupId: loc.item.id } : { afterId: loc.item.id };
   }
   insertItems([ev], { ...place, label: 'New event' });
@@ -433,7 +469,7 @@ export async function flowInsertCondition(eventId, afterCondId) {
 }
 
 export async function flowEditCondition(eventId, condId) {
-  const ev = withEvent(app.frame, eventId);
+  const ev = withEvent(sheet(), eventId);
   const c = ev && ev.conditions.find((x) => x.id === condId);
   if (!c) return;
   const def = registry.conditions.get(c.code);
@@ -464,7 +500,7 @@ export async function flowAddAction(eventId, objectId = null) {
 }
 
 export async function flowEditAction(eventId, actId) {
-  const ev = withEvent(app.frame, eventId);
+  const ev = withEvent(sheet(), eventId);
   const a = ev && ev.actions.find((x) => x.id === actId);
   if (!a) return;
   const def = registry.actions.get(a.code);
@@ -492,7 +528,7 @@ export async function flowNewGroup({ wrapIds = null, afterId = null } = {}) {
 }
 
 export async function flowRenameGroup(id) {
-  const l = locate(app.frame.events, id);
+  const l = locate(sheet().events, id);
   if (!l) return;
   const name = await promptDialog('Rename group', { label: 'Group name', value: l.item.name, validate: (v) => (v.trim() ? null : 'Please type a name.') });
   if (name === null) return;
@@ -544,7 +580,7 @@ export async function flowNewComment({ beforeId = null, afterId = null, intoGrou
 }
 
 export async function flowEditComment(id) {
-  const l = locate(app.frame.events, id);
+  const l = locate(sheet().events, id);
   if (!l) return;
   const r = await commentDialog('Edit comment', l.item.text, l.item.color || COMMENT_COLORS[0]);
   if (!r) return;

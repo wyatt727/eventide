@@ -325,5 +325,7 @@ export function projectUsesGamepad(project) {
     if (it.type === 'group') return walk(it.events);
     return it.type === 'event' && [...(it.conditions || []), ...(it.actions || [])].some(lineUses);
   });
-  return !!(project && (project.frames || []).some((f) => walk(f.events)));
+  if (!project) return false;
+  // Frame events, and objects' own events (1.5).
+  return (project.frames || []).some((f) => walk(f.events)) || Object.values(project.objects || {}).some((d) => d && walk(d.events));
 }

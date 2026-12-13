@@ -1,6 +1,6 @@
 // Human-readable text for conditions and actions. Pure functions (no DOM): they take the project and return
 // strings, so they also run in Node tests.
-import { registry, SYSTEM_TARGETS } from '../../runtime/index.js';
+import { registry, SYSTEM_TARGETS, SELF_REF, SELF_NAME, eventHolders } from '../../runtime/index.js';
 import { walkEvents } from '../../runtime/util.js';
 import { keyLabel } from '../ui/widgets.js';
 import { GROUP_KIND, getObjectGroup, groupLabel, groupOwner } from '../object-groups.js';
@@ -8,11 +8,43 @@ import { GROUP_KIND, getObjectGroup, groupLabel, groupOwner } from '../object-gr
 const SYSTEM_BY_ID = new Map(SYSTEM_TARGETS.map((t) => [t.id, t]));
 export const BACKDROP_REF = '#backdrop';
 
+// "Self" in an object's own events: the object whose events are being shown or described. The event editor
+// sets it when it switches sheets; code describing another object's lines passes that object to withSelfOwner.
+let selfOwner = null;
+
+/** Set the object "Self" stands for (an object definition, or null in frame events). */
+export function setSelfOwner(def) {
+  selfOwner = def || null;
+}
+
+/** The object "Self" stands for right now (or null). */
+export function getSelfOwner() {
+  return selfOwner;
+}
+
+/** Run fn with "Self" standing for `def`, then put the old owner back. */
+export function withSelfOwner(def, fn) {
+  const outer = selfOwner;
+  selfOwner = def || null;
+  try {
+    return fn();
+  } finally {
+    selfOwner = outer;
+  }
+}
+
+/** The object "Self" means, taken fresh from `project` (the owner may be from an older copy of the project). */
+function selfDef(project) {
+  if (!selfOwner) return null;
+  return (project && project.objects[selfOwner.id]) || selfOwner;
+}
+
 const DIR_NAMES = { 0: 'right', 4: 'up-right', 8: 'up', 12: 'up-left', 16: 'left', 20: 'down-left', 24: 'down', 28: 'down-right' };
 const OP_TEXT = { '=': '=', '==': '=', '!=': '≠', '<>': '≠', '<': '<', '<=': '≤', '>': '>', '>=': '≥' };
 
 /** Name of an event target: a system target ("Timer"), an object ("Hero") or an object group ("Group: Enemies"). */
 export function targetName(project, objectId) {
+  if (objectId === SELF_REF) return SELF_NAME;
   const sys = SYSTEM_BY_ID.get(objectId);
   if (sys) return sys.name;
   const def = project && project.objects[objectId];
@@ -24,6 +56,10 @@ export function targetName(project, objectId) {
 /** The registry "type or target" a condition/action list is filtered by (GROUP_KIND for an object group). */
 export function targetKind(project, objectId) {
   if (SYSTEM_BY_ID.has(objectId)) return objectId;
+  if (objectId === SELF_REF) {
+    const owner = selfDef(project);
+    return owner ? owner.type : null;
+  }
   const def = project && project.objects[objectId];
   if (def) return def.type;
   return project && getObjectGroup(project, objectId) ? GROUP_KIND : null;
@@ -31,6 +67,7 @@ export function targetKind(project, objectId) {
 
 /** The object a condition/action belongs to, for value names and the like (a stand-in for a group). */
 export function lineOwner(project, objectId) {
+  if (objectId === SELF_REF) return selfDef(project);
   return (project && project.objects[objectId]) || (project && groupOwner(project, objectId)) || null;
 }
 
@@ -41,8 +78,8 @@ export function isSystemTarget(id) {
 /** Find a group by id anywhere in the project (groups are referenced by id). */
 export function findGroup(project, id) {
   let found = null;
-  for (const f of (project && project.frames) || []) {
-    walkEvents(f.events, (item) => {
+  for (const { events } of project ? eventHolders(project) : []) {
+    walkEvents(events, (item) => {
       if (!found && item.type === 'group' && item.id === id) found = item;
     });
     if (found) break;
@@ -53,6 +90,7 @@ export function findGroup(project, id) {
 function objectRefName(project, ref) {
   if (!ref) return '';
   if (ref === BACKDROP_REF) return 'backdrop obstacles';
+  if (ref === SELF_REF) return SELF_NAME;
   const def = project.objects[ref];
   if (def) return def.name;
   const g = getObjectGroup(project, ref);

@@ -4,6 +4,7 @@ import './styles/views.css';
 import extensionsDoc from '../../docs/EXTENSIONS.md?raw';
 import templatesDoc from '../../docs/TEMPLATES.md?raw';
 import objectGroupsDoc from '../../docs/OBJECT-GROUPS.md?raw';
+import objectEventsDoc from '../../docs/OBJECT-EVENTS.md?raw';
 import gamepadDoc from '../../docs/GAMEPAD.md?raw';
 import { app } from './app.js';
 import { h, clear } from './dom.js';
@@ -106,7 +107,8 @@ const TOPICS = {
       h('li', null, '"Only once while true" lets actions run once when the other conditions become true.'),
       h('li', null, '"Restrict actions for N seconds" makes the event wait before it can run again (a cool-down).'),
       h('li', null, 'Fast loops: the action "Start a loop" runs every "On loop" event with the same name N times, right away. LoopIndex("name") counts 0, 1, 2... Use two loops inside each other to lay out a grid.'),
-      h('li', null, 'Flags: each object copy has flags 0 to 31 that are on or off. Handy for states like "tough", "angry" or "already scored".')),
+      h('li', null, 'Flags: each object copy has flags 0 to 31 that are on or off. Handy for states like "tough", "angry" or "already scored".'),
+      h('li', null, 'Object events: an object can have its own events that run once for each copy, with Self meaning that copy. Frame events run first, then object events. See Object events.')),
     h('h3', null, 'When something goes wrong'),
     h('p', null, 'Errors in the preview log name the frame and the event number (the numbers shown in the event editor), and suggest the closest name when a function, global or object name has a typo. The log button in the preview shows how many errors there were.'),
     h('h3', null, 'Conditions by column'),
@@ -114,6 +116,7 @@ const TOPICS = {
       const list = registry.conditionsFor(t);
       return list.length ? h('li', null, h('b', null, t === 'active' ? 'Active objects' : t[0].toUpperCase() + t.slice(1)), `: ${list.map((c) => c.name).join(', ')}`) : null;
     }).filter(Boolean)))],
+  objectEvents: ['Object events', () => h('div', { class: 'md' }, renderMarkdown(objectEventsDoc))],
   objectGroups: ['Object groups', () => h('div', { class: 'md' },
     renderMarkdown(objectGroupsDoc),
     app.project ? h('p', null, h('button', { class: 'btn small', type: 'button', onclick: () => app.call('manageObjectGroups') }, 'Open Object groups...')) : null)],

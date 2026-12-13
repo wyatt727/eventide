@@ -1,7 +1,7 @@
 // Gamepad input: a mocked navigator.getGamepads() drives the runtime, one poll per tick.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makeProject, run, steps, ev, C, A } from './helpers.mjs';
+import { makeProject, addObject, run, steps, ev, C, A } from './helpers.mjs';
 import {
   registry, GamepadInput, applyDeadZone, stickSector, buttonIndex, buttonName, DEFAULT_DEAD_ZONE, SYSTEM_TARGETS, projectUsesGamepad, newGroup,
 } from '../src/runtime/index.js';
@@ -301,4 +301,10 @@ test('the player knows which games read gamepads (for the "Press any button" hin
   const q = makeProject();
   q.frames[0].events.push(ev([C('gamepad', 'pad_pressed', { pad: '0', button: '0' })], []));
   assert.equal(projectUsesGamepad(q), true);
+  // Gamepad events kept in an object's own events count too.
+  const o = makeProject();
+  const hero = addObject(o, 'active', 'Hero');
+  assert.equal(projectUsesGamepad(o), false);
+  hero.events = [ev([C('gamepad', 'pad_held', { pad: '0', button: '0' })], [A('#self', 'set_x', { v: 'X("Self") + 1' })])];
+  assert.equal(projectUsesGamepad(o), true, 'an object\'s own gamepad events count');
 });

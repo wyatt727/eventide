@@ -373,8 +373,8 @@ async function main() {
       document.querySelector('.help-dlg [data-topic="about"]').click();
       return document.querySelector('.help-dlg .help-body').innerText;
     });
-    check('About says 1.4', /Eventide 1\.4/.test(aboutText), aboutText.slice(0, 40));
-    check('What\'s new lists the 1.4 changes first', newsText.indexOf('What\'s new in 1.4') === 0 && /Object groups/.test(newsText) && /Gamepad/.test(newsText) && /Steam Deck/.test(newsText), newsText.slice(0, 40));
+    check('About says 1.5', /Eventide 1\.5/.test(aboutText), aboutText.slice(0, 40));
+    check('What\'s new lists the 1.5 changes first', newsText.indexOf('What\'s new in 1.5') === 0 && /Object events/.test(newsText) && /Clone object/.test(newsText) && /What's new in 1\.4/.test(newsText), newsText.slice(0, 40));
     check('What\'s new still lists the 1.3 changes', /What's new in 1\.3/.test(newsText) && /Event templates/.test(newsText) && /Box select/.test(newsText) && /Lasso/.test(newsText));
     check('What\'s new still lists the 1.2 changes', /What's new in 1\.2/.test(newsText) && /Keep proportions/.test(newsText) && /canvas size/i.test(newsText));
     await np.keyboard.press('Escape');
@@ -988,6 +988,162 @@ async function main() {
     await gq.evaluate(() => window.Eventide.app.call('closePreview'));
     await gq.waitForTimeout(100);
     await gq.close();
+
+    // ---------------------------------------------------------------- 1.5: object events, Clone object, Duplicate / Clone grids
+    const oq = await ctx.newPage();
+    watch(oq, 'v1.5');
+    await oq.goto(process.env.EVENTIDE_URL || `${base}/eventide/`);
+    await oq.waitForFunction(() => window.__eventideReady === true, null, { timeout: 15000 });
+    await oq.waitForSelector('.start-dlg [data-start="new"]', { timeout: 5000 });
+    await oq.click('.start-dlg [data-start="new"]');
+    await oq.waitForFunction(() => window.Eventide.app.project && !document.querySelector('.start-dlg'), null, { timeout: 10000 });
+    const oe = await oq.evaluate(() => {
+      const { app } = window.Eventide;
+      const enemy = app.call('createObject', 'active', { name: 'Enemy' });
+      app.commit('smoke: three enemies', (p) => {
+        const f = p.frames[app.frameIndex];
+        [100, 200, 400].forEach((x, i) => f.instances.push({ id: `ins_smoke_e${i}`, objectId: enemy, x, y: 120, layer: 0 }));
+      });
+      app.setView('frame');
+      return { enemy };
+    });
+    await oq.waitForFunction(() => !!window.__eventideFrameEditor, null, { timeout: 5000 });
+    await oq.waitForTimeout(150);
+    // right-click the copy at x=200 in the frame editor
+    const oAt = await oq.evaluate(() => {
+      const fe = window.__eventideFrameEditor;
+      const c = document.querySelector('.view-frame .fe-canvas');
+      const r = c.getBoundingClientRect();
+      const z = fe.zoom();
+      const sc = fe.scroll();
+      return { x: r.left + (200 - sc.x) * z, y: r.top + (120 - sc.y) * z };
+    });
+    await oq.mouse.click(oAt.x, oAt.y, { button: 'right' });
+    await oq.waitForSelector('.menu[role="menu"]', { timeout: 3000 });
+    const feMenu = await oq.$$eval('.menu .menu-label', (els) => els.map((e) => e.textContent));
+    check('frame editor right-click offers Duplicate..., Clone object... and Edit object events', ['Duplicate...', 'Clone object...', 'Edit object events'].every((t) => feMenu.includes(t)), feMenu.join(' | '));
+    await oq.click('.menu .menu-item:has(.menu-label:text-is("Edit object events"))');
+    await oq.waitForTimeout(250);
+    const sheetUi = await oq.evaluate(() => ({
+      view: window.Eventide.app.view,
+      sheet: window.__eventideEvents && window.__eventideEvents.sheet(),
+      select: document.querySelector('.view-events .ev-frame-select').value,
+      back: !document.querySelector('.view-events .ev-sheet-back').hidden,
+      heads: [...document.querySelectorAll('.evg-colhead')].map((e) => e.dataset.name).filter(Boolean),
+      empty: (document.querySelector('.view-events .empty-note') || {}).textContent || '',
+    }));
+    check('"Edit object events" opens Enemy\'s own events with a Self column and a way back', sheetUi.view === 'events' && sheetUi.sheet && sheetUi.sheet.kind === 'object' && sheetUi.sheet.name === 'Enemy'
+      && sheetUi.select === `o:${oe.enemy}` && sheetUi.back && sheetUi.heads.includes('Self') && /each copy on its own/.test(sheetUi.empty), JSON.stringify(sheetUi));
+    // two events on Enemy itself: every copy counts up A; a copy right of x=300 sets its own B
+    await oq.evaluate((enemy) => {
+      const { app } = window.Eventide;
+      app.commit('smoke: object events', (p) => {
+        p.objects[enemy].events = [
+          { type: 'event', id: 'ev_s1', enabled: true, conditions: [{ id: 'c_s1', objectId: 'system', code: 'always', params: {}, negate: false }],
+            actions: [{ id: 'a_s1', objectId: '#self', code: 'add_value', params: { letter: 'A', v: '1' } }] },
+          { type: 'event', id: 'ev_s2', enabled: true, conditions: [{ id: 'c_s2', objectId: '#self', code: 'compare_x', params: { op: '>', v: '300' }, negate: false }],
+            actions: [{ id: 'a_s2', objectId: '#self', code: 'set_value', params: { letter: 'B', v: 'X("Self")' } }] },
+        ];
+      });
+    }, oe.enemy);
+    await oq.waitForTimeout(200);
+    const oGridText = await oq.evaluate(() => document.querySelector('.view-events').innerText);
+    check('the object\'s events read with "Self"', /Self/.test(oGridText) && /X of Self/i.test(oGridText.replace(/\s+/g, ' ')), oGridText.replace(/\s+/g, ' ').slice(0, 220));
+    const evBadge = await oq.evaluate(() => {
+      const b = document.querySelector('.lib-item .obj-ev-badge');
+      return b ? b.textContent : null;
+    });
+    check('objects with their own events get a badge in the Objects list', evBadge === '2', String(evBadge));
+    await oq.keyboard.press('F7');
+    await oq.waitForSelector('.preview-dlg[data-running="1"]', { timeout: 10000 });
+    await oq.waitForTimeout(300);
+    const perCopy = await oq.evaluate(() => {
+      const pl = window.__eventidePlayer;
+      const list = pl.rt.instances.filter((i) => i.def.name === 'Enemy' && !i.dead).sort((a, b) => a.x - b.x);
+      return { a: list.map((i) => i.values.A || 0), b: list.map((i) => i.values.B || 0), errors: pl.logs.filter((l) => (l.level || l[0]) === 'error').length };
+    });
+    check('running it: each copy runs Enemy\'s events on its own (only the copy at x=400 sets B)', perCopy.a.length === 3 && perCopy.a.every((v) => v > 3) && perCopy.b.join() === '0,0,400' && perCopy.errors === 0, JSON.stringify(perCopy));
+    await oq.evaluate(() => window.Eventide.app.call('closePreview'));
+    await oq.waitForTimeout(100);
+    // Properties: the object events section and Clone object...
+    await oq.evaluate((enemy) => window.Eventide.app.select({ kind: 'object', objectId: enemy, instances: [] }), oe.enemy);
+    await oq.waitForTimeout(150);
+    const oProps = await oq.evaluate(() => ({
+      edit: !!document.querySelector('[data-panel="properties"] [data-action="edit-object-events"]'),
+      clone: !!document.querySelector('[data-panel="properties"] [data-action="clone-object"]'),
+      text: (((document.querySelector('[data-panel="properties"]') || {}).innerText || '').replace(/\s+/g, ' ').match(/Object events[^.]{0,80}/i) || [''])[0],
+    }));
+    check('Properties has an "Object events (2)" section with "Edit object events", and "Clone object..."', oProps.edit && oProps.clone && /Object events \(2\)/i.test(oProps.text), JSON.stringify(oProps));
+    // Clone 3 x 3 from the frame editor's copy at x=100: the original + 8 new objects
+    await oq.evaluate(() => window.Eventide.app.setView('frame'));
+    await oq.waitForFunction(() => !!window.__eventideFrameEditor, null, { timeout: 5000 });
+    await oq.evaluate((enemy) => { window.Eventide.app.call('cloneObject', enemy, { instanceId: 'ins_smoke_e0' }); }, oe.enemy);
+    await oq.waitForSelector('.grid-dlg [data-step="across+"]', { timeout: 3000 });
+    await oq.click('.grid-dlg [data-step="across+"]');
+    await oq.click('.grid-dlg [data-step="down+"]');
+    await oq.click('.grid-dlg [data-step="down+"]');
+    await oq.waitForTimeout(80);
+    const cloneDlg = await oq.evaluate(() => ({
+      across: document.querySelector('.grid-dlg [data-id="across"]').value,
+      down: document.querySelector('.grid-dlg [data-id="down"]').value,
+      summary: document.querySelector('.grid-dlg .grid-summary').textContent,
+      preview: window.__eventideFrameEditor.preview().length,
+    }));
+    check('Clone dialog: 3 across x 3 down = the original + 8 new objects, Enemy 2 to Enemy 9, with a preview', cloneDlg.across === '3' && cloneDlg.down === '3'
+      && /original \+ 8 new objects: Enemy 2 to Enemy 9/.test(cloneDlg.summary) && cloneDlg.preview === 8, JSON.stringify(cloneDlg));
+    const oBefore = await oq.evaluate(() => ({ objs: Object.keys(window.Eventide.app.project.objects).length, ins: window.Eventide.app.frame.instances.length }));
+    await oq.click('.grid-dlg [data-id="ok"]');
+    await oq.waitForFunction(() => !document.querySelector('.grid-dlg'), null, { timeout: 3000 });
+    const oCloned = await oq.evaluate(() => {
+      const { app } = window.Eventide;
+      const objs = Object.values(app.project.objects);
+      const clones = objs.filter((o) => /^Enemy \d+$/.test(o.name));
+      return {
+        objs: objs.length, ins: app.frame.instances.length, names: clones.map((o) => o.name),
+        events: clones.map((o) => (o.events || []).length), placedEach: clones.map((o) => app.frame.instances.filter((i) => i.objectId === o.id).length),
+        preview: window.__eventideFrameEditor.preview().length,
+      };
+    });
+    check('Clone made 8 independent objects with their own events, one placed copy each', oCloned.objs === oBefore.objs + 8 && oCloned.ins === oBefore.ins + 8
+      && oCloned.names.join() === 'Enemy 2,Enemy 3,Enemy 4,Enemy 5,Enemy 6,Enemy 7,Enemy 8,Enemy 9' && oCloned.events.every((n) => n === 2) && oCloned.placedEach.every((n) => n === 1) && oCloned.preview === 0, JSON.stringify(oCloned));
+    const oUndone = await oq.evaluate(() => {
+      const { app } = window.Eventide;
+      app.undo();
+      return { objs: Object.keys(app.project.objects).length, ins: app.frame.instances.length };
+    });
+    check('one Undo takes the whole Clone grid back', oUndone.objs === oBefore.objs && oUndone.ins === oBefore.ins, JSON.stringify({ before: oBefore, undone: oUndone }));
+    // Duplicate... (Ctrl+Shift+D) 3 x 3 = the original + 8 copies of the same object; Ctrl+D stays a quick single copy
+    await oq.evaluate(() => window.Eventide.app.select({ kind: 'instances', instances: ['ins_smoke_e0'] }));
+    await oq.evaluate(() => document.querySelector('.view-frame .fe-canvas').focus());
+    await oq.keyboard.press('Control+Shift+D');
+    await oq.waitForSelector('.grid-dlg [data-step="across+"]', { timeout: 3000 });
+    await oq.click('.grid-dlg [data-step="across+"]');
+    await oq.click('.grid-dlg [data-step="down+"]');
+    await oq.click('.grid-dlg [data-step="down+"]');
+    const dupSummary = await oq.$eval('.grid-dlg .grid-summary', (e) => e.textContent);
+    await oq.click('.grid-dlg [data-id="ok"]');
+    await oq.waitForFunction(() => !document.querySelector('.grid-dlg'), null, { timeout: 3000 });
+    const oDup = await oq.evaluate((enemy) => {
+      const { app } = window.Eventide;
+      return { enemies: app.frame.instances.filter((i) => i.objectId === enemy).length, objs: Object.keys(app.project.objects).length, sel: app.selection.instances.length };
+    }, oe.enemy);
+    check('Duplicate... 3 x 3 places the original + 8 copies of the same object (one undo step)', /original \+ 8 copies/.test(dupSummary) && oDup.enemies === 3 + 8 && oDup.objs === oBefore.objs && oDup.sel === 9, JSON.stringify({ dupSummary, oDup }));
+    const oQuick = await oq.evaluate(async (enemy) => {
+      const { app } = window.Eventide;
+      app.undo();
+      const n0 = app.frame.instances.filter((i) => i.objectId === enemy).length;
+      app.select({ kind: 'instances', instances: ['ins_smoke_e0'] });
+      app.run('duplicate');
+      await new Promise((r) => setTimeout(r, 50));
+      return { n0, n1: app.frame.instances.filter((i) => i.objectId === enemy).length, dialog: !!document.querySelector('.grid-dlg') };
+    }, oe.enemy);
+    check('Ctrl+D still makes one quick copy with no dialog', oQuick.n0 === 3 && oQuick.n1 === 4 && !oQuick.dialog, JSON.stringify(oQuick));
+    const oSaved = await oq.evaluate((enemy) => {
+      const json = JSON.parse(window.Eventide.app.serialize());
+      return (json.objects[enemy].events || []).length;
+    }, oe.enemy);
+    check('the object\'s events are saved inside the object in the project file', oSaved === 2, String(oSaved));
+    await oq.close();
 
     const errs = consoleErrors.filter(Boolean);
     check('no console errors or failed requests', errs.length === 0, errs.slice(0, 5).join(' | '));

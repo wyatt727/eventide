@@ -7,7 +7,7 @@ import { icon } from '../icons.js';
 import { app } from '../app.js';
 import { openDialog, promptDialog, confirmDialog } from '../ui/dialogs.js';
 import { AudioEngine } from '../../runtime/audio.js';
-import { newSoundAsset } from '../../runtime/project.js';
+import { newSoundAsset, eventHolders } from '../../runtime/project.js';
 import { walkEvents } from '../../runtime/util.js';
 
 const AUDIO_ACCEPT = 'audio/*,.mp3,.ogg,.oga,.wav,.m4a,.aac,.flac,.webm,.opus';
@@ -83,9 +83,10 @@ export function soundUsage(id, project = app.project) {
   const out = { count: 0, frames: [] };
   if (!project) return out;
   const hit = (v) => v === id || (Array.isArray(v) && v.includes(id));
-  for (const f of project.frames || []) {
+  for (const { kind, holder, events } of eventHolders(project)) {
+    const f = kind === 'frame' ? holder : { name: `${holder.name} events` };
     let n = 0;
-    walkEvents(f.events, (item) => {
+    walkEvents(events, (item) => {
       for (const c of [...(item.conditions || []), ...(item.actions || [])]) {
         if (c.params && Object.values(c.params).some(hit)) n++;
       }

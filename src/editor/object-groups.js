@@ -1,7 +1,7 @@
 // Object groups in the editor (Clickteam calls them qualifiers): lookups, which conditions and actions fit a
 // group, how much the events use one, and the create / rename / delete edits. Pure functions over the project
 // document (no DOM), so they also run in Node tests. The UI lives in dialogs/object-groups.js.
-import { registry, newObjectGroup, OBJECT_GROUP_COLORS } from '../runtime/index.js';
+import { registry, newObjectGroup, OBJECT_GROUP_COLORS, eventHolders } from '../runtime/index.js';
 import { walkEvents } from '../runtime/util.js';
 
 /** The "kind" event editors use for a group target (objects use their type, system targets their id). */
@@ -105,12 +105,13 @@ function exprKeysOf(kind, line) {
   return def ? (def.params || []).filter((p) => p.type === 'expr' || p.type === 'sexpr').map((p) => p.key) : Object.keys(params);
 }
 
+/** Every condition and action in the project (frames, then objects' own events): fn(line, kind, event, holder, holderKind). */
 function eachLine(project, fn) {
-  for (const f of project.frames) {
-    walkEvents(f.events, (item) => {
+  for (const { kind: hk, holder, events } of eventHolders(project)) {
+    walkEvents(events, (item) => {
       if (item.type !== 'event') return;
-      for (const c of item.conditions || []) fn(c, 'condition', item, f);
-      for (const a of item.actions || []) fn(a, 'action', item, f);
+      for (const c of item.conditions || []) fn(c, 'condition', item, holder, hk);
+      for (const a of item.actions || []) fn(a, 'action', item, holder, hk);
     });
   }
 }
@@ -127,7 +128,7 @@ export function objectGroupUsage(project, groupId) {
   const frames = new Set();
   let lines = 0;
   let expressions = 0;
-  eachLine(project, (line, kind, ev, f) => {
+  eachLine(project, (line, kind, ev, f, hk) => {
     const direct = line.objectId === groupId || Object.values(line.params || {}).some((v) => v === groupId);
     const params = line.params || {};
     const named = !!re && exprKeysOf(kind, line).some((k) => typeof params[k] === 'string' && re.test(params[k]));
@@ -135,7 +136,7 @@ export function objectGroupUsage(project, groupId) {
     if (named) expressions++;
     if (direct || named) {
       events.add(ev.id);
-      frames.add(f.id);
+      if (hk === 'frame') frames.add(f.id);
     }
   });
   return { events: events.size, lines, expressions, frames: frames.size, members: groupMemberDefs(project, groupId).length };
@@ -186,9 +187,14 @@ export function renameObjectGroupIn(project, groupId, newName) {
  */
 export function removeRefsFromEvents(project, id) {
   let lines = 0;
-  for (const f of project.frames) {
-    if (Array.isArray(f.extraObjects)) f.extraObjects = f.extraObjects.filter((x) => x !== id);
-    walkEvents(f.events, (item) => {
+  // Extra columns of frames and of objects' own event lists.
+  for (const holder of [...project.frames, ...Object.values(project.objects)]) {
+    if (!Array.isArray(holder.extraObjects)) continue;
+    holder.extraObjects = holder.extraObjects.filter((x) => x !== id);
+    if (!project.frames.includes(holder) && !holder.extraObjects.length) delete holder.extraObjects;
+  }
+  for (const { events } of eventHolders(project)) {
+    walkEvents(events, (item) => {
       if (item.type !== 'event') return;
       const keep = (kind) => (line) => {
         if (line.objectId === id) {

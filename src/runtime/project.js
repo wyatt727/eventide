@@ -84,6 +84,45 @@ export function newComment(text = 'Comment') {
   return { type: 'comment', id: uid('cm'), text, color: '#e8d56a' };
 }
 
+// ---------------------------------------------------------------- object events
+// def.events (optional): an object's own event sheet, run once per live copy with "Self" meaning that copy.
+// Lines there use SELF_REF where they would use an object id. def.extraObjects (optional) lists objects added
+// as columns to that sheet. A project without object events has neither (absent means empty).
+
+export const SELF_REF = '#self';
+export const SELF_NAME = 'Self';
+
+/** True for the name "Self" (any case), which means the running copy inside an object's own events. */
+export function isSelfName(ref) {
+  return typeof ref === 'string' && ref.trim().toLowerCase() === 'self';
+}
+
+/** True when the object definition has its own events. */
+export function hasObjectEvents(def) {
+  return !!(def && Array.isArray(def.events) && def.events.length);
+}
+
+/** How many events (not groups or comments) an object's own sheet holds. */
+export function objectEventCount(def) {
+  let n = 0;
+  if (def && Array.isArray(def.events)) walkEvents(def.events, (it) => { if (it.type === 'event') n++; });
+  return n;
+}
+
+/**
+ * Every event list in the project: each frame's events, then each object's own events.
+ * Returns [{ kind: 'frame' | 'object', holder, events, extraObjects }] where holder is the frame or the object
+ * definition. Code that walks "every line in the project" uses this so object events are never missed.
+ */
+export function eventHolders(project) {
+  const out = [];
+  for (const f of project.frames || []) out.push({ kind: 'frame', holder: f, events: f.events || [] });
+  for (const def of Object.values(project.objects || {})) {
+    if (Array.isArray(def.events) && def.events.length) out.push({ kind: 'object', holder: def, events: def.events });
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------- object groups
 // project.objectGroups (optional): [{ id: 'og_...', name, color?, icon? }]. An object joins groups through
 // def.groups (optional): a list of group ids. Event lines use the group id where they would use an object id.
@@ -173,6 +212,12 @@ export function normalizeProject(p) {
     const t = registry.objectTypes.get(o.type);
     if (t && t.defaults) o.props = { ...t.defaults(), ...(o.props || {}) };
     else o.props = o.props || {};
+    // Object events are optional: an empty or broken sheet is dropped so the file stays as it was.
+    if (o.events !== undefined) {
+      if (Array.isArray(o.events) && o.events.length) normalizeEventList(o.events);
+      else delete o.events;
+    }
+    if (o.extraObjects !== undefined && !Array.isArray(o.extraObjects)) delete o.extraObjects;
   }
   for (const f of p.frames) {
     f.id = f.id || uid('frm');
@@ -198,19 +243,24 @@ export function normalizeProject(p) {
       }
     }
     f.events = Array.isArray(f.events) ? f.events : [];
-    walkEvents(f.events, (item) => {
-      item.id = item.id || uid('ev');
-      if (item.type === 'event') {
-        item.conditions = item.conditions || [];
-        item.actions = item.actions || [];
-        if (item.enabled === undefined) item.enabled = true;
-        for (const c of item.conditions) { c.id = c.id || uid('c'); c.params = c.params || {}; }
-        for (const a of item.actions) { a.id = a.id || uid('a'); a.params = a.params || {}; }
-      }
-      if (item.type === 'group') { item.events = item.events || []; if (item.active === undefined) item.active = true; }
-    });
+    normalizeEventList(f.events);
   }
   return p;
+}
+
+/** Fill in missing ids and lists in an event list (a frame's or an object's). */
+function normalizeEventList(events) {
+  walkEvents(events, (item) => {
+    item.id = item.id || uid('ev');
+    if (item.type === 'event') {
+      item.conditions = item.conditions || [];
+      item.actions = item.actions || [];
+      if (item.enabled === undefined) item.enabled = true;
+      for (const c of item.conditions) { c.id = c.id || uid('c'); c.params = c.params || {}; }
+      for (const a of item.actions) { a.id = a.id || uid('a'); a.params = a.params || {}; }
+    }
+    if (item.type === 'group') { item.events = item.events || []; if (item.active === undefined) item.active = true; }
+  });
 }
 
 /**

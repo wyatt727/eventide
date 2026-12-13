@@ -2,6 +2,18 @@
 
 The same list appears in the editor under Help > What's new.
 
+## 1.5 (2026-12-13)
+
+- Object events: an object can have its own events, and they run once for every copy of it, each copy on its own (as in Clickteam Fusion). Duplicated enemies now act independently: "X of Self > 300: set B of Self to 1" changes only the enemies past 300.
+- Open them with Edit object events in the Properties panel, from the right-click menu in the frame editor and the Objects list, or from the Events of list in the event editor. Objects with events of their own show a badge with the count.
+- In an object's events the Self column means "this copy". Write "Self" in expressions too, such as X("Self"). Each copy keeps its own values and flags, and its own Every, Only once and Restrict actions timers.
+- The order is fixed: frame events first, then object events in the order of the Objects list, each copy in the order it was made. A copy made during object events starts on the next step, and a copy that destroys itself stops right away.
+- New condition "For each instance of an object" runs the rest of an event once per copy, and the new InstanceID function gives each copy a number of its own. Both also work in frame events.
+- Clone object...: makes new objects that copy everything (pictures, values, movement, groups and its own events), named with the next number: Enemy becomes Enemy 2. Each clone is its own object, so changing one never changes the others.
+- Duplicate... and Clone object... ask how many across and how many down. The counts include the original: Duplicate 3 x 3 places the original + 8 copies of the same object, and Clone 3 x 3 makes the original + 8 new objects, one size apart plus a gap you can set. A dashed outline shows where they go, one Undo takes it all back, and Ctrl+D still makes a single quick copy.
+- Copying rows out of an object's events turns Self into that object when pasted into frame events. Templates keep Self, and renaming or deleting objects and groups updates object events too. Help > Object events explains it all.
+- Projects without object events are saved exactly as before, and older projects open unchanged.
+
 ## 1.4 (2026-12-13)
 
 - Object groups: one name for several objects, such as Enemies or Pickups (Clickteam calls them qualifiers). Make them in Project > Object groups..., or put the selected object in groups from the Properties panel. An object can be in many groups, and each group can have a color and an icon.

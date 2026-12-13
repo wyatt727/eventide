@@ -6,6 +6,7 @@ import { bounceInstance } from './movements.js';
 import { findAnim, setCounter, currentFrameEntry } from './objects.js';
 import { toNum } from './expr.js';
 import { formatNumber } from './runtime.js';
+import { SELF_REF, isSelfName } from './project.js';
 
 const P = {
   expr: (key, label, def = '0') => ({ key, label, type: 'expr', default: def }),
@@ -52,6 +53,13 @@ cond({
   eval: (rt, ctx, c, p) => rt.groupActive.get(p.group) !== false && rt.groupActive.has(p.group),
 });
 cond({
+  code: 'for_each', target: 'system', name: 'For each instance of an object', text: 'For each {object}',
+  params: [{ key: 'object', label: 'Object', type: 'object' }],
+  noNegate: true,
+  help: 'Runs the rest of the event once for every copy of the object, with only that copy picked each time. Conditions after it are tested again for each copy.',
+  eval: () => true, // the runtime handles it (Runtime.runConditions)
+});
+cond({
   code: 'chance', target: 'system', name: 'Random chance', text: '{percent}% chance',
   params: [P.expr('percent', 'Chance in percent', '50')],
   eval: (rt, ctx, c, p) => rt.rng() * 100 < rt.num(p.percent, ctx),
@@ -63,10 +71,12 @@ cond({
   params: [P.expr('seconds', 'Seconds', '1')],
   eval: (rt, ctx, c, p) => {
     const interval = Math.max(rt.dt, rt.num(p.seconds, ctx));
-    let st = rt.condState.get(c.id);
+    // Each copy keeps its own timer in an object's own events.
+    const key = ctx.stateKey(c.id);
+    let st = rt.condState.get(key);
     if (!st) {
       st = { next: rt.time - rt.dt + interval };
-      rt.condState.set(c.id, st);
+      rt.condState.set(key, st);
     }
     if (rt.time + 1e-9 >= st.next) {
       st.next += interval;
@@ -216,7 +226,7 @@ cond({
   help: 'True once, at the moment the two start touching. Use "is overlapping" for every frame they touch.',
   select(rt, ctx, c, p, neg) {
     if (neg) return negatedOverlap(rt, ctx, c, p);
-    const spec = rt.collisionSpecs.get(`${c.objectId}|${p.other}`);
+    const spec = rt.collisionSpecs.get(`${rt.ownerId(c.objectId)}|${rt.ownerId(p.other)}`);
     if (!spec) return false;
     return pickPairs(rt, ctx, c, p, spec.fresh);
   },
@@ -653,7 +663,16 @@ fn({
   name: 'AltText', args: '"Object", "A"', category: 'Objects', help: 'Alterable text',
   fn: (rt, ctx, a) => { const i = rt.refInstance(ctx, a[0]); return i ? i.strings[String(a[1] ?? 'A').toUpperCase()] || '' : ''; },
 });
-fn({ name: 'Count', args: '"Object"', category: 'Objects', help: 'How many exist (an object group counts all its objects)', fn: (rt, ctx, a) => { const d = rt.refTarget(a[0]); return d ? rt.instancesOf(d.id).length : 0; } });
+fn({
+  name: 'Count', args: '"Object"', category: 'Objects', help: 'How many exist (an object group counts all its objects)',
+  fn: (rt, ctx, a) => {
+    const self = (ctx && ctx.self) || rt.selfInst;
+    if (self && (a[0] === SELF_REF || isSelfName(a[0]))) return self.dead ? 0 : 1;
+    const d = rt.refTarget(a[0]);
+    return d ? rt.instancesOf(d.id).length : 0;
+  },
+});
+objFn('InstanceID', 'A number no other copy has while the game runs (tells copies apart)', (i) => i.uid);
 fn({
   name: 'Distance', args: '"Object1", "Object2"', category: 'Objects', help: 'Distance between two objects',
   fn: (rt, ctx, a) => { const i = rt.refInstance(ctx, a[0]); const j = rt.refInstance(ctx, a[1]); return i && j ? Math.hypot(j.x - i.x, j.y - i.y) : 0; },

@@ -7,6 +7,7 @@ import { showMenu } from '../ui/menu.js';
 import { registry, expr } from '../../runtime/index.js';
 import { LETTERS } from '../../runtime/util.js';
 import { objectGroupList, groupOwner, groupLabel } from '../object-groups.js';
+import { sheetOwner } from './sheet.js';
 
 /** Problems with an expression: { error } (blocks saving) or { warning } or null. */
 export function checkExpression(src, { kind = 'number' } = {}) {
@@ -105,7 +106,10 @@ export function insertMenuItems(insert) {
   // Object groups: Count("Enemies") counts every object in the group; X("Enemies") and the like read the
   // instance the action is working on (or the first picked one).
   const groups = p ? objectGroupList(p).map((g) => groupOwner(p, g.id)) : [];
+  // In an object's own events, "Self" reads the copy the events are running for: X("Self"), Value("Self", "A").
+  const owner = sheetOwner();
   const objItems = [
+    ...(owner ? [{ header: `This ${owner.name}` }, { ...objectMenu({ ...owner, name: 'Self' }), label: `Self (this ${owner.name})` }, { header: 'Objects' }] : []),
     ...(objs.length ? objs.map(objectMenu) : [{ label: 'No objects yet', disabled: true }]),
     ...(groups.length ? [{ header: 'Object groups' }, ...groups.map(objectMenu)] : []),
   ];

@@ -2,9 +2,10 @@
 import { app } from '../app.js';
 import { h } from '../dom.js';
 import { icon, ICON_NAMES } from '../icons.js';
-import { SYSTEM_TARGETS, frameObjectIds } from '../../runtime/index.js';
+import { SYSTEM_TARGETS, frameObjectIds, SELF_REF } from '../../runtime/index.js';
 import { drawObjectIcon } from '../scene.js';
 import { getObjectGroup, groupLabel, groupMemberDefs, frameGroupIds } from '../object-groups.js';
+import { getSelfOwner } from './describe.js';
 
 // SYSTEM_TARGETS use generic glyph words; map them to the editor's icon set.
 const GLYPH_TO_ICON = { gear: 'system', film: 'storyboardTarget', clock: 'timer', keys: 'input', gamepad: 'gamepad', note: 'sound', plus: 'create' };
@@ -24,13 +25,18 @@ function inEvents(def) {
 }
 
 /**
- * Columns for a frame: [{ id, name, kind: 'system'|'object'|'group'|'missing', def, hint }].
+ * Columns for a frame: [{ id, name, kind: 'system'|'self'|'object'|'group'|'missing', def, hint }].
  * Objects come in the order they are first placed in the frame, then objects only the events use, then the
- * object groups the events use (or that were added as columns).
+ * object groups the events use (or that were added as columns). An object's own events (frame.isObjectSheet)
+ * have a "Self" column first: the copy running them.
  */
 export function frameColumns(project, frame) {
   const cols = SYSTEM_TARGETS.filter((t) => !t.hidden).map((t) => ({ id: t.id, name: t.name, kind: 'system', hint: t.hint, target: t }));
   if (!project || !frame) return cols;
+  if (frame.isObjectSheet) {
+    const owner = project.objects[frame.ownerId];
+    if (owner) cols.push({ id: SELF_REF, name: 'Self', kind: 'self', def: owner, hint: `The ${owner.name} copy running these events (each copy runs them for itself)` });
+  }
   const seen = new Set();
   const order = [];
   for (const inst of frame.instances) {
@@ -103,6 +109,14 @@ export function groupBadge(g, size = 16) {
 
 /** A small icon element for an event target (system target id, object id or object group id). */
 export function targetIcon(objectId, size = 16) {
+  if (objectId === SELF_REF) {
+    // Self: the owner's picture with a ring, so it reads as "this one".
+    const owner = getSelfOwner();
+    const def = owner && app.project ? app.project.objects[owner.id] : null;
+    const url = def ? objectIconUrl(def, size) : '';
+    return h('span', { class: 'ev-ticon self', title: 'Self', style: { width: `${size}px`, height: `${size}px` } },
+      url ? h('img', { src: url, width: size, height: size, alt: '', draggable: false }) : icon('target', size));
+  }
   const sys = SYSTEM_TARGETS.find((t) => t.id === objectId);
   if (sys) return h('span', { class: 'ev-ticon sys', style: { width: `${size}px`, height: `${size}px` } }, icon(systemIconName(sys), size));
   const group = app.project && getObjectGroup(app.project, objectId);

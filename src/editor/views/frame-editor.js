@@ -10,7 +10,8 @@ import { ALIGN_MODES, alignOffsets } from '../frame-align.js';
 import { resizeBox, unscaledBase, activeFromBox, sizableFromBox, setInstanceScale } from '../frame-resize.js';
 import { chooseDialog, isDialogOpen } from '../ui/dialogs.js';
 import { makeEditorInstance, instanceBounds, drawInstance } from '../scene.js';
-import { registry, util } from '../../runtime/index.js';
+import { registry, util, objectEventCount } from '../../runtime/index.js';
+import '../dialogs/grid-copies.js';
 
 const { uid, clamp, deepClone } = util;
 
@@ -147,6 +148,7 @@ function mountFrameEditor(container) {
   let hoverId = null;
   let drag = null; // { kind, move(e), up(e), cancel() }
   let marquee = null; // { x1, y1, x2, y2 } frame coords
+  let previewBoxes = null; // dashed outlines from the Duplicate / Clone grid dialog: [{ x1, y1, x2, y2 }] frame coords
   let pasteCount = 0;
   let firstDraw = true;
 
@@ -558,6 +560,22 @@ function mountFrameEditor(container) {
       ctx.setLineDash([]);
     }
 
+    // where a Duplicate / Clone grid would put things (shown while its dialog is open)
+    if (previewBoxes && previewBoxes.length) {
+      ctx.save();
+      ctx.strokeStyle = '#ffd166';
+      ctx.fillStyle = 'rgba(255,209,102,0.14)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([5, 4]);
+      for (const b of previewBoxes) {
+        const a = toScreen(b.x1, b.y1);
+        const c = toScreen(b.x2, b.y2);
+        ctx.fillRect(a.x, a.y, c.x - a.x, c.y - a.y);
+        ctx.strokeRect(Math.round(a.x) + 0.5, Math.round(a.y) + 0.5, Math.round(c.x - a.x), Math.round(c.y - a.y));
+      }
+      ctx.restore();
+    }
+
     emptyHint.classList.toggle('show', f.instances.length === 0);
     if (firstDraw) {
       firstDraw = false;
@@ -704,10 +722,19 @@ function mountFrameEditor(container) {
     return true;
   }
 
+  /** Ctrl+D: one quick copy, a little down and right. */
   function duplicate() {
     const list = selectedInstances();
     if (!list.length) return false;
     insertCopies(list, 16, 16, 'Duplicate');
+    return true;
+  }
+
+  /** Duplicate...: ask how many across and down, then place them all as one undo step. */
+  function duplicateGrid() {
+    const ids = selectedIds();
+    if (!ids.length) return false;
+    app.call('duplicateGrid', [...ids]);
     return true;
   }
 
@@ -1236,8 +1263,11 @@ function mountFrameEditor(container) {
         { label: 'Cut', icon: 'cut', shortcut: k('cut'), run: () => { if (copySelected()) deleteSelected('Cut'); } },
         { label: 'Copy', icon: 'copy', shortcut: k('copy'), run: copySelected },
         { label: 'Paste', icon: 'paste', shortcut: k('paste'), disabled: !canPaste, run: paste },
-        { label: 'Duplicate', shortcut: k('duplicate'), run: duplicate },
+        { label: 'Duplicate...', icon: 'copy', shortcut: k('duplicateGrid'), run: duplicateGrid },
+        { label: 'Clone object...', icon: 'clone', run: () => app.call('cloneObject', def.id, { instanceId: hit.id }) },
         { label: 'Delete', icon: 'trash', shortcut: k('delete'), danger: true, run: () => deleteSelected() },
+        '-',
+        { label: objectEventCount(def) ? `Edit object events (${objectEventCount(def)})` : 'Edit object events', icon: 'events', run: () => app.call('editObjectEvents', def.id) },
         '-',
         { label: 'Bring to front', icon: 'up', run: () => reorder(true) },
         { label: 'Send to back', icon: 'down', run: () => reorder(false) },
@@ -1380,6 +1410,8 @@ function mountFrameEditor(container) {
           return paste();
         case 'duplicate':
           return instSel ? duplicate() : false;
+        case 'duplicateGrid':
+          return instSel ? duplicateGrid() : false;
         case 'delete':
           if (!instSel) return false;
           deleteSelected();
@@ -1433,6 +1465,14 @@ function mountFrameEditor(container) {
       return handleList(fi).handles.map((hd) => ({ x: r.left + hd.x, y: r.top + hd.y, index: hd.index }));
     },
   };
+
+  // The grid dialog (dialogs/grid-copies.js) shows where its copies would go.
+  app.provide('framePreview', (boxes) => {
+    if (!alive) return;
+    previewBoxes = Array.isArray(boxes) && boxes.length ? boxes : null;
+    redraw();
+  });
+  window.__eventideFrameEditor.preview = () => (previewBoxes ? previewBoxes.map((b) => ({ ...b })) : []);
 
   loadView();
   updateToolbar();

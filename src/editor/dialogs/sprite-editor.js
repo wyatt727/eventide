@@ -8,7 +8,7 @@ import { app } from '../app.js';
 import { openDialog, promptDialog, confirmDialog } from '../ui/dialogs.js';
 import { showMenu } from '../ui/menu.js';
 import { dirPicker } from '../ui/widgets.js';
-import { framesFor, DEFAULT_ANIMS } from '../../runtime/index.js';
+import { framesFor, DEFAULT_ANIMS, eventHolders, SELF_REF } from '../../runtime/index.js';
 import { walkEvents } from '../../runtime/util.js';
 import {
   openPixelEditor, editImage, importImageFiles, decodeImageFile, cropBitmap, isBlankBitmap, bitmapToDataUrl, IMAGE_ACCEPT, MAX_SIZE,
@@ -245,10 +245,11 @@ function openSpriteEditor(defId) {
     app.commit('Rename animation', (p) => {
       p.objects[defId].props.animations[i].name = name;
       // Events that play or test this animation on this object follow the new name.
-      for (const f of p.frames) {
-        walkEvents(f.events, (item) => {
+      for (const { holder, events } of eventHolders(p)) {
+        walkEvents(events, (item) => {
           for (const c of [...(item.conditions || []), ...(item.actions || [])]) {
-            if (c.objectId === defId && c.params && typeof c.params.anim === 'string' && c.params.anim.toLowerCase() === old) {
+            // "Self" in this object's own events is this object too.
+            if ((c.objectId === defId || (holder.id === defId && c.objectId === SELF_REF)) && c.params && typeof c.params.anim === 'string' && c.params.anim.toLowerCase() === old) {
               c.params.anim = name;
               changed++;
             }

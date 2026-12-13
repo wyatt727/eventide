@@ -32,7 +32,7 @@ app.registerView({
 
     const render = () => {
       const p = app.project;
-      const f = app.frame;
+      const f = ops.sheet();
       const keep = f && f.id === lastFrameId ? scroller.scrollTop : 0;
       lastFrameId = f ? f.id : null;
       clear(scroller);
@@ -49,7 +49,11 @@ app.registerView({
         else if (it.type === 'group') list.appendChild(groupRow(it, r));
         else if (it.type === 'comment') list.appendChild(commentRow(it, r));
       }
-      if (!f.events.length) list.appendChild(h('div', { class: 'empty-note' }, 'No events yet. An event reads "If these conditions are true, Then do these actions". Start with New event.'));
+      if (!f.events.length) {
+        list.appendChild(h('div', { class: 'empty-note' }, f.isObjectSheet
+          ? `No object events yet. Events here run once for every ${f.ownerName}, each copy on its own: pick "Self" to mean "this ${f.ownerName}". Start with New event.`
+          : 'No events yet. An event reads "If these conditions are true, Then do these actions". Start with New event.'));
+      }
       list.appendChild(h('div', { class: 'evl-row evl-new', dataset: { id: '#new', type: 'newrow' } },
         h('button', { class: 'evg-newbtn', type: 'button', onclick: () => ops.flowNewEvent({ atEnd: true }) }, icon('plus', 14), 'New event')));
       scroller.appendChild(list);
@@ -192,11 +196,16 @@ app.registerView({
       schedule();
     }));
     offs.push(app.on('events-selection', paintSelection));
+    offs.push(app.on('sheet', () => {
+      ops.setSelection([]);
+      toolbar.update();
+      render();
+    }));
 
     window.__eventideEventList = {
       view: 'eventlist',
       rows: () => [...scroller.querySelectorAll(ROW_SEL)].filter((el) => !el.dataset.id.startsWith('#')).map((el) => {
-        const loc = ops.locate(app.frame.events, el.dataset.id);
+        const loc = ops.locate(ops.sheet().events, el.dataset.id);
         const it = loc && loc.item;
         if (!it) return null;
         if (it.type === 'group') return { type: 'group', id: it.id, name: it.name, active: it.active !== false, collapsed: !!it.collapsed };
@@ -204,6 +213,10 @@ app.registerView({
         return { type: 'event', id: it.id, number: Number(el.dataset.number), enabled: it.enabled !== false, ...eventSummary(it) };
       }).filter(Boolean),
       selection: () => [...ops.selection.ids],
+      sheet: () => {
+        const f = ops.sheet();
+        return f && f.isObjectSheet ? { kind: 'object', name: f.ownerName, id: f.ownerId } : { kind: 'frame', name: f ? f.name : null };
+      },
     };
     const hook = window.__eventideEventList;
 

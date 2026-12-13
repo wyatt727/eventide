@@ -3,7 +3,7 @@ import { app } from '../app.js';
 import { h, clear, downloadBlob, pickFiles, readFileAs } from '../dom.js';
 import { icon } from '../icons.js';
 import { openDialog, promptDialog, confirmDialog, chooseDialog, alertDialog } from '../ui/dialogs.js';
-import { registry, newGroup } from '../../runtime/index.js';
+import { registry, newGroup, eventHolders } from '../../runtime/index.js';
 import { walkEvents } from '../../runtime/util.js';
 import { describeTree } from '../events/describe.js';
 import * as ops from '../events/ops.js';
@@ -97,7 +97,7 @@ function extrasList(t) {
 
 // ---------------------------------------------------------------- save
 function selectedTopItems(ids) {
-  const f = app.frame;
+  const f = ops.sheet();
   if (!f) return [];
   if (ids && ids.length) ops.setSelection(ids, ids[ids.length - 1]);
   return ops.selectedItems(f);
@@ -111,7 +111,7 @@ export async function saveTemplateFlow(ids = null) {
     app.status('Select a group or some rows first, then save them as a template.');
     return null;
   }
-  const f = app.frame;
+  const f = ops.sheet();
   const single = items.length === 1 && items[0].type === 'group';
   const locs = items.map((it) => ops.locate(f.events, it.id));
   const siblings = locs.every((l) => l && l.list === locs[0].list);
@@ -315,7 +315,10 @@ function mappingDialog(tpl) {
   const soundRows = tpl.sounds.map((s) => pickRow(`Sound "${s.name}"`, plan.sounds[s.key] || NEW,
     [[NEW, s.kind === 'synth' && s.synth ? `New sound "${s.name}"` : '(choose later)'], ...Object.values(p.assets.sounds).map((x) => [x.id, x.name])], (v) => { plan.sounds[s.key] = v === NEW ? '' : v; }, { sound: s.key }));
   const groups = [];
-  for (const fr of p.frames) walkEvents(fr.events, (it) => { if (it.type === 'group') groups.push([it.id, `${it.name} (${fr.name})`]); });
+  for (const { kind, holder, events } of eventHolders(p)) {
+    const where = kind === 'frame' ? holder.name : `${holder.name} events`;
+    walkEvents(events, (it) => { if (it.type === 'group') groups.push([it.id, `${it.name} (${where})`]); });
+  }
   const groupRows = tpl.groupRefs.map((g) => pickRow(`Group "${g.name}"`, plan.groups[g.key] || NONE,
     [[NONE, '(choose later)'], ...groups], (v) => { plan.groups[g.key] = v; }, { group: g.key }));
   const globalsInfo = [
@@ -370,12 +373,17 @@ export async function insertTemplateFlow({ afterId = null, templateId = null } =
   const choice = await mappingDialog(tpl);
   if (!choice) return null;
   const frameId = app.frame.id;
-  const after = afterId && ops.locate(app.frame.events, afterId) ? afterId : null;
+  const shown = ops.sheet();
+  const ownerId = shown.isObjectSheet ? shown.ownerId : null;
+  const after = afterId && ops.locate(shown.events, afterId) ? afterId : null;
+  const usesSelf = templateUsesSelf(tpl);
   let result = null;
   try {
     app.commit(`Insert template "${tpl.name}"`, (p) => {
       const frame = p.frames.find((x) => x.id === frameId) || p.frames[app.frameIndex];
+      const into = ownerId && p.objects[ownerId] ? p.objects[ownerId] : null;
       result = applyTemplate(p, frame, tpl, choice.plan, {
+        into,
         afterId: after,
         place: choice.place ? frameCenter() : null,
         onCreate: (def) => {
@@ -401,8 +409,27 @@ export async function insertTemplateFlow({ afterId = null, templateId = null } =
   if (result.createdSounds.length) made.push(`added ${plural(result.createdSounds.length, 'sound')}`);
   if (result.createdObjectGroups && result.createdObjectGroups.length) made.push(`added object group${result.createdObjectGroups.length === 1 ? '' : 's'} ${result.createdObjectGroups.map((g) => `"${g.name}"`).join(', ')}`);
   app.status(`Inserted "${tpl.name}"${made.length ? `: ${made.join('; ')}` : ''}.`);
+  if (usesSelf && !ownerId) {
+    result.notes.push('This template uses "Self" (this copy), which only works in an object\'s own events. Change those lines to an object, or insert the template into an object\'s events instead (Edit object events).');
+  }
   if (result.notes.length) alertDialog(result.notes.join('\n\n'), { title: 'Almost done' });
   return result;
+}
+
+/** True when a template's rows use "Self" (only meaningful in an object's own events). */
+function templateUsesSelf(tpl) {
+  let uses = false;
+  const selfText = /([(,]\s*)"self"(?=\s*[,)])/i;
+  walkEvents(tpl.events || [], (it) => {
+    if (uses || it.type !== 'event') return;
+    for (const line of [...(it.conditions || []), ...(it.actions || [])]) {
+      if (line.objectId === ops.SELF_REF) uses = true;
+      for (const v of Object.values(line.params || {})) {
+        if (v === ops.SELF_REF || (typeof v === 'string' && (/^self$/i.test(v) || selfText.test(v)))) uses = true;
+      }
+    }
+  });
+  return uses;
 }
 
 // ---------------------------------------------------------------- library manager

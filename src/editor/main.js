@@ -27,6 +27,8 @@ import './dialogs/globals.js';
 import './dialogs/object-groups.js';
 import './dialogs/gamepad-tester.js';
 import './dialogs/extensions.js';
+import './dialogs/grid-copies.js';
+import './events/sheet.js';
 import './templates/ui.js';
 import './preview.js';
 import './export.js';
@@ -84,6 +86,7 @@ C({ id: 'cut', label: 'Cut', icon: 'cut', keys: 'Ctrl+X', enabled: hasProject, r
 C({ id: 'copy', label: 'Copy', icon: 'copy', keys: 'Ctrl+C', enabled: hasProject, run: viewOnly('Copy') });
 C({ id: 'paste', label: 'Paste', icon: 'paste', keys: 'Ctrl+V', enabled: hasProject, run: viewOnly('Paste') });
 C({ id: 'duplicate', label: 'Duplicate', icon: 'copy', keys: 'Ctrl+D', enabled: hasProject, run: viewOnly('Duplicate') });
+C({ id: 'duplicateGrid', label: 'Duplicate in a grid...', icon: 'copy', keys: 'Ctrl+Shift+D', enabled: hasProject, run: viewOnly('Duplicate in a grid (select objects in the Frame editor)') });
 C({ id: 'delete', label: 'Delete', icon: 'trash', keys: 'Delete', enabled: hasProject, run: viewOnly('Delete') });
 C({ id: 'selectAll', label: 'Select all', keys: 'Ctrl+A', enabled: hasProject, run: viewOnly('Select all') });
 C({ id: 'rename', label: 'Rename', keys: 'F2', enabled: hasProject, run: viewOnly('Rename') });
@@ -137,7 +140,7 @@ const objectTypeItems = () => [...registry.objectTypes.values()].map((t) => ({
 
 const menus = [
   { label: 'File', items: () => [cmd('new'), cmd('newFromTemplate'), cmd('open'), '-', cmd('loadSample'), cmd('loadSampleBreakout'), '-', cmd('save'), cmd('export'), '-', cmd('startScreen')] },
-  { label: 'Edit', items: () => [cmd('undo'), cmd('redo'), '-', cmd('cut'), cmd('copy'), cmd('paste'), cmd('duplicate'), cmd('delete'), '-', cmd('selectAll'), cmd('rename'),
+  { label: 'Edit', items: () => [cmd('undo'), cmd('redo'), '-', cmd('cut'), cmd('copy'), cmd('paste'), cmd('duplicate'), cmd('duplicateGrid'), cmd('delete'), '-', cmd('selectAll'), cmd('rename'),
     {
       label: 'Align',
       icon: 'target',

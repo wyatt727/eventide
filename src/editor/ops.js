@@ -3,23 +3,28 @@
 // Each one is also offered as an app service: app.call('createObject', 'active', { place: true }).
 import { app } from './app.js';
 import { promptDialog, confirmDialog } from './ui/dialogs.js';
-import { registry, newObjectDef } from '../runtime/index.js';
+import { registry, newObjectDef, eventHolders, isSelfName, SELF_REF } from '../runtime/index.js';
 import { uid, deepClone, walkEvents } from '../runtime/util.js';
 import { objectGroupList, removeRefsFromEvents } from './object-groups.js';
 
 // ---------------------------------------------------------------- pure helpers (no DOM; tested in Node)
 
+const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 function lineDef(kind, line) {
   return kind === 'condition' ? registry.conditions.get(line.code) : registry.actions.get(line.code);
 }
 
-/** Visit every condition and action of every frame: fn(line, kind, event, frame). */
+/**
+ * Visit every condition and action in the project, frames first, then each object's own events:
+ * fn(line, kind, event, holder, holderKind) where holder is the frame or object definition, holderKind 'frame' | 'object'.
+ */
 export function forEachLine(project, fn) {
-  for (const f of project.frames) {
-    walkEvents(f.events, (item) => {
+  for (const { kind: hk, holder, events } of eventHolders(project)) {
+    walkEvents(events, (item) => {
       if (item.type !== 'event') return;
-      for (const c of item.conditions || []) fn(c, 'condition', item, f);
-      for (const a of item.actions || []) fn(a, 'action', item, f);
+      for (const c of item.conditions || []) fn(c, 'condition', item, holder, hk);
+      for (const a of item.actions || []) fn(a, 'action', item, holder, hk);
     });
   }
 }
@@ -66,7 +71,6 @@ export function removeObjectFromProject(project, defId) {
   return { instances, lines: removeRefsFromEvents(project, defId) };
 }
 
-const escapeRe = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
  * Point expressions at a renamed object: X("Old") -> X("New"), Value("Old", "A") -> Value("New", "A").
@@ -103,6 +107,7 @@ export function objectNameProblem(project, name, exceptId = null) {
   if (!n) return 'Please type a name.';
   if (n.includes('"')) return 'Names can\'t contain double quotes.';
   const low = n.toLowerCase();
+  if (isSelfName(n)) return '"Self" is kept for object events (it means "this copy"). Please pick another name.';
   if (Object.values(project.objects).some((o) => o.id !== exceptId && o.name.toLowerCase() === low)) return 'Another object already has that name.';
   if (objectGroupList(project).some((g) => String(g.name).toLowerCase() === low)) return 'An object group already has that name.';
   return null;
@@ -113,6 +118,61 @@ export function copyDefinition(def, name) {
   const copy = deepClone(def);
   copy.id = uid('obj');
   copy.name = name;
+  return copy;
+}
+
+/**
+ * The next free numbered name for a clone: "Enemy" -> "Enemy 2" -> "Enemy 3"; cloning "Enemy 2" gives
+ * "Enemy 3" (the first free number from 2 up, after dropping a trailing number). `taken` is an optional extra
+ * set of lower-case names already used (for making several clones in one go).
+ */
+export function nextCloneName(project, name, taken = null) {
+  const base = String(name).replace(/\s+\d+$/, '').trim() || String(name).trim() || 'Object';
+  const used = (n) => (taken && taken.has(n.toLowerCase())) || !!objectNameProblem(project, n);
+  for (let n = 2; ; n++) {
+    const next = `${base} ${n}`;
+    if (!used(next)) return next;
+  }
+}
+
+/**
+ * A full, independent copy of an object definition for "Clone object": pictures and animations, hotspots and
+ * action points, alterable values / texts / flags with their names and starting values, object groups, movement,
+ * collision settings and the object's own events (fresh ids, so editing one never touches the other). Lines in the
+ * copied events that named the original now name the clone, and expressions follow the new name; "Self" stays
+ * "Self". Pictures are shared assets, but editing a picture always saves a new one, so the two stay independent.
+ */
+export function cloneDefinition(def, name) {
+  const copy = copyDefinition(def, name);
+  if (Array.isArray(copy.events) && copy.events.length) {
+    const re = new RegExp(`(\\(\\s*)"${escapeRe(def.name)}"(?=\\s*[,)])`, 'gi');
+    const safe = String(name).replace(/"/g, '');
+    // Fresh ids for every row and line (event and group state is kept per id), and groups renumbered too, so
+    // "Activate group" lines in the copy switch the copy's own groups.
+    const groupIds = new Map();
+    walkEvents(copy.events, (item) => {
+      const next = uid(item.type === 'group' ? 'grp' : item.type === 'comment' ? 'cm' : 'ev');
+      if (item.type === 'group' && item.id) groupIds.set(item.id, next);
+      item.id = next;
+      if (item.type !== 'event') return;
+      for (const c of item.conditions || []) c.id = uid('c');
+      for (const a of item.actions || []) a.id = uid('a');
+    });
+    walkEvents(copy.events, (item) => {
+      if (item.type !== 'event') return;
+      for (const line of [...(item.conditions || []), ...(item.actions || [])]) {
+        if (line.objectId === def.id) line.objectId = copy.id;
+        for (const [k, v] of Object.entries(line.params || {})) {
+          if (v === def.id) line.params[k] = copy.id;
+          else if (typeof v === 'string' && groupIds.has(v)) line.params[k] = groupIds.get(v);
+          else if (typeof v === 'string' && v.includes('"')) line.params[k] = v.replace(re, `$1"${safe}"`);
+        }
+      }
+    });
+    if (Array.isArray(copy.extraObjects)) copy.extraObjects = copy.extraObjects.map((x) => (x === def.id ? copy.id : x));
+  } else {
+    delete copy.events;
+  }
   return copy;
 }
 

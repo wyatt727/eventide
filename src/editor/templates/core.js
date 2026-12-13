@@ -8,7 +8,7 @@
 // groups the rows use are listed next to the rows so inserting can match them by name (or create them).
 import {
   registry, SYSTEM_TARGET_IDS, newObjectDef, newFrame, newSoundAsset, newGroup, newComment, newEvent, newCondition, newAction,
-  newObjectGroup, OBJECT_GROUP_COLORS,
+  newObjectGroup, OBJECT_GROUP_COLORS, eventHolders,
 } from '../../runtime/index.js';
 import { tokenize } from '../../runtime/expr.js';
 import { uid, deepClone, walkEvents, closestName, LETTERS } from '../../runtime/util.js';
@@ -200,7 +200,7 @@ function findObjectGroupByName(project, name) {
 }
 
 function findGroupAnywhere(project, id) {
-  for (const f of project.frames || []) {
+  for (const f of eventHolders(project)) {
     let found = null;
     walkEvents(f.events, (it) => {
       if (!found && it.type === 'group' && it.id === id) found = it;
@@ -627,7 +627,7 @@ export function planInsert(template, project) {
   }
   for (const g of template.groupRefs) {
     let m = null;
-    for (const f of project.frames) {
+    for (const f of eventHolders(project)) {
       walkEvents(f.events, (it) => {
         if (!m && it.type === 'group' && it.name.toLowerCase() === g.name.toLowerCase()) m = it;
       });
@@ -896,9 +896,12 @@ export function applyTemplate(project, frame, template, plan = planInsert(templa
     group.events = events;
   }
   group.collapsed = false;
-  const at = opts.afterId ? locate(frame.events, opts.afterId) : null;
+  // opts.into: the event list holder to insert into (an object definition for its own events); default the frame.
+  const into = opts.into || frame;
+  if (!Array.isArray(into.events)) into.events = [];
+  const at = opts.afterId ? locate(into.events, opts.afterId) : null;
   if (at) at.list.splice(at.index + 1, 0, group);
-  else frame.events.push(group);
+  else into.events.push(group);
 
   if (opts.place && created.length) {
     const layer = Math.max(0, Math.min((frame.layers || []).length - 1, opts.place.layer | 0));
