@@ -373,8 +373,9 @@ async function main() {
       document.querySelector('.help-dlg [data-topic="about"]').click();
       return document.querySelector('.help-dlg .help-body').innerText;
     });
-    check('About says 1.5', /Eventide 1\.5/.test(aboutText), aboutText.slice(0, 40));
-    check('What\'s new lists the 1.5 changes first', newsText.indexOf('What\'s new in 1.5') === 0 && /Object events/.test(newsText) && /Clone object/.test(newsText) && /What's new in 1\.4/.test(newsText), newsText.slice(0, 40));
+    check('About says 1.6', /Eventide 1\.6/.test(aboutText), aboutText.slice(0, 40));
+    check('What\'s new lists the 1.6 changes first', newsText.indexOf('What\'s new in 1.6') === 0 && /Ask AI/.test(newsText) && /What's new in 1\.5/.test(newsText), newsText.slice(0, 40));
+    check('What\'s new still lists the 1.5 changes', /Object events/.test(newsText) && /Clone object/.test(newsText) && /What's new in 1\.4/.test(newsText));
     check('What\'s new still lists the 1.3 changes', /What's new in 1\.3/.test(newsText) && /Event templates/.test(newsText) && /Box select/.test(newsText) && /Lasso/.test(newsText));
     check('What\'s new still lists the 1.2 changes', /What's new in 1\.2/.test(newsText) && /Keep proportions/.test(newsText) && /canvas size/i.test(newsText));
     await np.keyboard.press('Escape');
@@ -1144,6 +1145,96 @@ async function main() {
     }, oe.enemy);
     check('the object\'s events are saved inside the object in the project file', oSaved === 2, String(oSaved));
     await oq.close();
+
+    // ---------------------------------------------------------------- 1.6: the agent box (server mocked; the live server has its own tests)
+    const aq = await ctx.newPage();
+    watch(aq, 'v1.6');
+    const agentSeen = { posts: [], statusKeys: [] };
+    await aq.route('**/eventide/api/agent/status', (route) => {
+      agentSeen.statusKeys.push(route.request().headers()['x-eventide-key'] || '');
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, enabled: true, model: 'sonnet', dailyCap: 50, usedToday: 0, remaining: 50, perMinute: 6, timeoutSeconds: 60 }) });
+    });
+    await aq.route('**/eventide/api/agent', (route) => {
+      const req = route.request();
+      const body = JSON.parse(req.postData() || '{}');
+      agentSeen.posts.push({ key: req.headers()['x-eventide-key'] || '', body, raw: req.postData() || '' });
+      const usage = { input_tokens: 40, cache_creation_input_tokens: agentSeen.posts.length === 1 ? 9000 : 0, cache_read_input_tokens: agentSeen.posts.length === 1 ? 0 : 9000, output_tokens: 120 };
+      let answer;
+      if (/Self/.test(body.request)) {
+        answer = { rows: [{ type: 'event', conditions: [{ object: 'Self', code: 'compare_x', params: { op: '>', v: '600' } }], actions: [{ object: 'Self', code: 'set_x', params: { v: '100' } }] }] };
+      } else if (!body.retry) {
+        answer = { rows: [{ type: 'event', conditions: [{ object: 'Hero', code: 'touches_sparkle', params: { other: 'Spark' } }], actions: [{ object: 'Spark', code: 'destroy' }] }] };
+      } else {
+        answer = { rows: [{ type: 'event', conditions: [{ object: 'Hero', code: 'overlaps', params: { other: 'Spark' } }], actions: [{ object: 'Spark', code: 'destroy' }, { code: 'add_global', params: { g: 'Score', v: '1' } }] }], note: 'Only the spark the hero touches goes.' };
+      }
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, text: '```json\n' + JSON.stringify(answer) + '\n```', usage, seconds: 1.2, remaining: 50 - agentSeen.posts.length }) });
+    });
+    await aq.goto(`${process.env.EVENTIDE_URL || `${base}/eventide/`}?sample`);
+    await aq.waitForFunction(() => window.__eventideReady === true && window.Eventide.app.project && window.Eventide.app.project.name === 'Lantern Hop', null, { timeout: 15000 });
+    await aq.evaluate(() => { const { app } = window.Eventide; app.setFrame(1); app.setView('eventlist'); });
+    await aq.waitForSelector('[data-action="agent-toggle"]', { timeout: 5000 });
+    const aab0 = await aq.evaluate(() => ({ box: !!document.querySelector('.agent-box'), hidden: document.querySelector('.agent-box') ? document.querySelector('.agent-box').hidden : null, expanded: document.querySelector('[data-action="agent-toggle"]').getAttribute('aria-expanded') }));
+    check('the agent box starts hidden behind an "Ask AI" button in the event toolbar', aab0.box && aab0.hidden === true && aab0.expanded === 'false', JSON.stringify(aab0));
+    await aq.click('[data-action="agent-toggle"]');
+    await aq.waitForSelector('.agent-box:not([hidden]) .agent-input', { timeout: 3000 });
+    await aq.evaluate(() => { window.__canon = (v) => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map((kk) => [kk, x[kk]])) : x)); });
+    const aBefore = await aq.evaluate(() => ({ json: window.__canon(window.Eventide.app.project), hist: window.Eventide.app.history.length, events: window.Eventide.app.frame.events.length }));
+    await aq.fill('.agent-input', 'When the hero touches a spark, destroy the spark and add 1 to score');
+    await aq.click('[data-action="agent-go"]');
+    const akeyAsk = await aq.evaluate(() => ({ panel: !document.querySelector('.agent-keypanel').hidden, status: document.querySelector('.agent-status').textContent }));
+    check('Make rows without a key opens the key field and sends nothing', akeyAsk.panel && /access key/i.test(akeyAsk.status) && agentSeen.posts.length === 0, JSON.stringify(akeyAsk));
+    await aq.fill('.agent-keypanel input[type=password]', 'smoke-key-123');
+    await aq.click('[data-action="agent-key-save"]');
+    await aq.waitForFunction(() => /Saved/.test(document.querySelector('.agent-keynote').textContent), null, { timeout: 3000 });
+    const astored = await aq.evaluate(() => localStorage.getItem('eventide.agentKey'));
+    check('the key is checked with the server, then kept in this browser', astored === 'smoke-key-123' && agentSeen.statusKeys.includes('smoke-key-123'));
+    await aq.click('[data-action="agent-go"]');
+    await aq.waitForSelector('[data-action="agent-accept"]', { timeout: 5000 });
+    const apv = await aq.evaluate(() => ({
+      rows: [...document.querySelectorAll('.agent-rows .evl-ev')].map((r) => r.innerText.replace(/\s+/g, ' ')),
+      note: (document.querySelector('.agent-preview .agent-note') || {}).textContent || '',
+      head: document.querySelector('.agent-prevhead').innerText,
+      usage: (document.querySelector('.agent-usage') || {}).textContent || '',
+      json: window.__canon(window.Eventide.app.project), hist: window.Eventide.app.history.length,
+    }));
+    const ap1 = agentSeen.posts[0];
+    const ap2 = agentSeen.posts[1];
+    check('the request carries the key and only names (no images or positions)', ap1 && ap1.key === 'smoke-key-123' && !/data:image/.test(ap1.raw) && !/"instances"|"assets"/.test(ap1.raw) && ap1.body.project.objects.every((o) => !('x' in o) && !('y' in o) && !('id' in o)) && ap1.body.project.editing.name === 'Meadow' && ap1.body.project.objects.some((o) => o.name === 'Hero'), ap1 ? `${ap1.raw.length} bytes` : 'no request');
+    check('a bad answer is sent back once with the problems listed', agentSeen.posts.length === 2 && ap2.body.retry && ap2.body.retry.errors.some((e) => /touches_sparkle/.test(e)) && /touches_sparkle/.test(ap2.body.retry.previous), ap2 ? JSON.stringify(ap2.body.retry.errors) : `${agentSeen.posts.length} posts`);
+    check('the fixed answer shows as a preview of ordinary rows', apv.rows.length === 1 && /Hero/.test(apv.rows[0]) && /Spark/.test(apv.rows[0]) && /Score/.test(apv.rows[0]) && /Preview: 1 event/.test(apv.head) && /spark the hero/.test(apv.note), JSON.stringify(apv.rows));
+    check('the preview shows token use, including cache reads', /2 calls/.test(apv.usage) && /9000 from cache/.test(apv.usage), apv.usage);
+    check('nothing changes until Accept', apv.json === aBefore.json && apv.hist === aBefore.hist);
+    await aq.click('[data-action="agent-accept"]');
+    await aq.waitForSelector('[data-action="agent-undo"]', { timeout: 3000 });
+    const aacc = await aq.evaluate(() => {
+      const { app } = window.Eventide;
+      const evs = app.frame.events;
+      const last = evs[evs.length - 1];
+      return { hist: app.history.length, label: app.history[app.history.length - 1].label, events: evs.length, last, rowsInView: document.querySelectorAll(`.view [data-id="${last.id}"]`).length };
+    });
+    check('Accept adds plain rows as one undo step', aacc.hist === aBefore.hist + 1 && aacc.events === aBefore.events + 1 && /from the agent box/.test(aacc.label) && aacc.last.type === 'event' && aacc.last.conditions[0].code === 'overlaps' && aacc.last.actions.map((a) => a.code).join() === 'destroy,add_global' && !JSON.stringify(aacc.last).includes('agent') && aacc.rowsInView >= 1, JSON.stringify({ hist: aacc.hist, label: aacc.label, events: aacc.events }));
+    await aq.click('[data-action="agent-undo"]');
+    const aund = await aq.evaluate(() => ({ json: window.__canon(window.Eventide.app.project), hist: window.Eventide.app.history.length }));
+    check('the box\'s Undo takes them out again', aund.json === aBefore.json && aund.hist === aBefore.hist);
+    // object events: Self
+    const agloom = await aq.evaluate(() => {
+      const { app } = window.Eventide;
+      const id = Object.keys(app.project.objects).find((k) => app.project.objects[k].name === 'Gloomling');
+      app.call('editObjectEvents', id);
+      return id;
+    });
+    await aq.waitForFunction(() => window.__eventideAgent && document.querySelector('.agent-box') && document.querySelector('.agent-box').isConnected, null, { timeout: 3000 });
+    if (!(await aq.evaluate(() => window.__eventideAgent.isOpen()))) await aq.click('[data-action="agent-toggle"]');
+    await aq.fill('.agent-input', 'Self wraps back to x 100 after x 600');
+    await aq.click('[data-action="agent-go"]');
+    await aq.waitForSelector('[data-action="agent-accept"]', { timeout: 5000 });
+    const asp = await aq.evaluate(() => ({ where: document.querySelector('.agent-where').textContent, rows: [...document.querySelectorAll('.agent-rows .evl-ev')].map((r) => r.innerText.replace(/\s+/g, ' ')) }));
+    const ap3 = agentSeen.posts[agentSeen.posts.length - 1];
+    check('in object events the request says which object, and Self rows preview', ap3.body.project.editing.kind === 'object' && ap3.body.project.editing.object === 'Gloomling' && /Gloomling's own events/.test(asp.where) && asp.rows.length === 1 && /Self/.test(asp.rows[0]), JSON.stringify({ editing: ap3.body.project.editing, where: asp.where, rows: asp.rows }));
+    await aq.click('[data-action="agent-accept"]');
+    const aso = await aq.evaluate((id) => { const evs = window.Eventide.app.project.objects[id].events; const e = evs[evs.length - 1]; return { cond: e.conditions[0], act: e.actions[0] }; }, agloom);
+    check('accepted Self rows land in the object\'s own events', aso.cond.code === 'compare_x' && aso.cond.objectId === '#self' && aso.act.code === 'set_x' && aso.act.objectId === '#self', JSON.stringify(aso));
+    await aq.close();
 
     const errs = consoleErrors.filter(Boolean);
     check('no console errors or failed requests', errs.length === 0, errs.slice(0, 5).join(' | '));

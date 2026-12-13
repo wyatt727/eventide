@@ -13,6 +13,7 @@ npm run build      # static site in dist/ (open dist/index.html through any web 
 npm test           # runtime, movement, collision, export and extension tests
 npm run smoke      # headless browser check of the built editor and the sample game (needs Playwright + Chromium)
 npm run smoke:mobile  # the same on emulated phones (portrait, landscape): layout, touch, preview with touch controls
+npm run agent-doc  # regenerate docs/AGENT-REFERENCE.md from the registry (build does this too)
 ```
 
 `dist/` is a static folder. Serve it from any path: all URLs are relative.
@@ -48,11 +49,24 @@ The editor works on touch screens from about 390px wide, in portrait and landsca
 - **Samples and a template**: "Lantern Hop", a small platformer with a title screen, enemies, a ladder, pickups, a score and lives, and a goal; "Brick Breaker", built with loops, flags, particles, shake and fades; and a starter template (title, layered level, score, lives, end screen) to build on. All three are on the start screen and in the File menu.
 - **What's new**: Help > What's new lists the changes in this version (the same list is in `CHANGELOG.md`).
 
+## Ask AI (the agent box)
+
+Press **Ask AI** in the event editor's toolbar, describe what should happen ("when the player touches a coin, destroy the coin and add 1 to score") and press **Make rows**. The box stays closed until you open it and works on phones.
+
+- You see the rows first, as a preview that reads like the event list. **Accept** adds them as one undo step, **Edit** adds them and opens the first line, **Discard** drops them, and **Undo** in the box takes accepted rows out again.
+- Added rows are ordinary rows. It works in frame events and object events (Self), with For each, object groups and event groups.
+- Eventide checks every row against its own registry before you see it. Mistakes are refused with a plain reason, and the AI gets one more try with the problems listed.
+- Only names are sent (objects, value names, groups, globals, frames, sounds and the rows being edited), never pictures, sounds or positions.
+- It needs a small server next to the site that runs the Claude CLI, an access key (kept in the browser; the server stores only its hash) and has a daily limit. `docs/AGENT-BOX.md` covers the server, the key, the limits, changing the model and turning it off. `docs/AGENT-REFERENCE.md` is the reference the model works from, generated from the registry (`npm run agent-doc`) and checked by a test.
+
 ## Source layout
 
 - `src/runtime/`: the engine. No DOM access except in the player. Project format (`project.js`), event evaluation (`runtime.js`), expressions (`expr.js`), object types (`objects.js`), movements (`movements.js`), built-in conditions, actions and expressions (`events-builtin.js`, plus `events-extra.js` for flags, loops, fades, sprays and shake, and `events-gamepad.js` for the Gamepad column), gamepad polling, edges, dead zone and rumble (`gamepad.js`, no DOM, unit tested with a mocked `navigator.getGamepads`), extension API (`extensions.js`), the browser player (`player.js`).
 - `src/editor/`: the editor. `app.js` holds the open project and undo history; views, panels and dialogs register themselves on import (see `main.js`). `templates/` holds event templates: `core.js` (capture, role mapping and insert, no DOM), `library.js` (the browser library) and `ui.js` (the dialogs). `pixel-ops.js` and `pixel-select.js` are the pixel editor's drawing and selection math (no DOM, unit tested). `object-groups.js` holds the object group lookups and edits (no DOM, unit tested); `dialogs/object-groups.js` is the Object groups window and `dialogs/gamepad-tester.js` the gamepad tester. `events/sheet.js` decides which event list the event editor shows (a frame's or one object's own events). `grid-copies.js` plans Duplicate and Clone grids (no DOM, unit tested) and `dialogs/grid-copies.js` is the across/down dialog with its preview.
-- `docs/`: `EXTENSIONS.md`, `TEMPLATES.md`, `OBJECT-GROUPS.md`, `OBJECT-EVENTS.md` and `GAMEPAD.md`, all shown in Help.
+- `docs/`: `EXTENSIONS.md`, `TEMPLATES.md`, `OBJECT-GROUPS.md`, `OBJECT-EVENTS.md` and `GAMEPAD.md`, all shown in Help; `AGENT-BOX.md` (the agent box and its server) and the generated `AGENT-REFERENCE.md`.
+- `src/editor/agent/`: the agent box. `reference.js` builds the reference from the registry, `core.js` makes the project slice and checks and converts the model's rows (no DOM, unit tested), `client.js` talks to the server and `ui.js` is the box.
+- `server/agent-box/`: the server behind it (`server.mjs`, Node, no dependencies), its systemd unit, nginx location and example settings.
+- `tools/make-agent-doc.mjs` writes the agent reference; `tools/agent-live-check.mjs <key file>` sends two real requests to a running agent box server and prints their token use.
 - `tools/make-sample.mjs`, `tools/make-breakout.mjs`, `tools/make-starter.mjs`: build the bundled projects in `public/samples/` from code, including their pixel art (`tools/sample-kit.mjs` holds the shared helpers).
 - `tests/`: Node tests (`node --test`), `tests/smoke/smoke.mjs` for the headless browser check and `tests/smoke/mobile.mjs` for the phone check.
 

@@ -9,6 +9,7 @@ import { registry } from '../../runtime/index.js';
 import { targetIcon, clearIconCache } from '../events/columns.js';
 import { describeCondition, describeAction, targetName } from '../events/describe.js';
 import * as ops from '../events/ops.js';
+import { agentBoxEl } from '../agent/ui.js';
 import {
   eventToolbar, clickSelect, startRowDrag, visibleRowIds, eventMenu, conditionMenu, actionItems, itemMenu,
   eventViewCommand, eventSummary,
@@ -27,7 +28,7 @@ app.registerView({
     const toolbar = eventToolbar('eventlist');
     const scroller = h('div', { class: 'evl-scroll', tabIndex: -1 });
     container.classList.add('ev-view');
-    container.append(toolbar.el, scroller);
+    container.append(toolbar.el, agentBoxEl(), scroller);
     let lastFrameId = null;
 
     const render = () => {

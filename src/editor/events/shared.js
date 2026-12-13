@@ -14,6 +14,7 @@ import { defFitsTarget } from './pickers.js';
 import * as ops from './ops.js';
 import { sheetOwner, setSheet } from './sheet.js';
 import { hasObjectEvents, objectEventCount } from '../../runtime/index.js';
+import { agentToolbarButton } from '../agent/ui.js';
 
 const EVENT_VIEWS = new Set(['events', 'eventlist']);
 const inEventView = () => !!app.project && EVENT_VIEWS.has(app.view);
@@ -83,6 +84,7 @@ export function eventToolbar(kind) {
     tbtn('Group', 'group', 'New group (wraps the selected rows)', () => app.run('events.newGroup'), 'new-group'),
     tbtn('Comment', 'comment', 'New comment', () => app.run('events.newComment'), 'new-comment'),
     tbtn('Templates', 'template', 'Save rows as a template, or insert one you saved', (e) => showMenu(templateMenu(), { anchor: e.currentTarget }), 'templates'),
+    agentToolbarButton(),
     h('span', { class: 'sep' }),
     h('span', { class: 'label' }, 'Events of'), frameSel, back, note,
     h('span', { class: 'sep' }),

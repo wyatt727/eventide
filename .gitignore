@@ -5,7 +5,3 @@ test-results/
 playwright-report/
 *.log
 .DS_Store
-.env*
-*.key
-*.pem
-logs/

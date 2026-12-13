@@ -1,0 +1,32 @@
+# Eventide agent box server (docs/AGENT-BOX.md). Install:
+#   sudo cp eventide-agent.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl enable --now eventide-agent
+[Unit]
+Description=Eventide agent box (runs the Claude CLI for the editor's Ask AI box)
+After=network.target
+
+[Service]
+Type=simple
+User=debian
+Group=debian
+WorkingDirectory=/home/debian/eventide-agent
+Environment=EVENTIDE_AGENT_CONFIG=/home/debian/eventide-agent/config.json
+# Optional: CLAUDE_CODE_OAUTH_TOKEN=... from `claude setup-token`, if the CLI's own login is not used.
+EnvironmentFile=-/etc/eventide-agent.env
+ExecStart=/usr/bin/node /home/debian/eventide-agent/server.mjs
+Restart=on-failure
+RestartSec=3
+
+# Hardening. The CLI still needs to write debian's ~/.claude and ~/.claude.json for its login.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryMax=1G
+TasksMax=64
+
+[Install]
+WantedBy=multi-user.target

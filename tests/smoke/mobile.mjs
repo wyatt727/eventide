@@ -862,6 +862,47 @@ async function main() {
       await c3.close();
     }
 
+    // ================================================================ 1.6 agent box on a phone (server mocked)
+    {
+      const ac = await newContext(phone('iPhone 13'));
+      const ap = await ac.newPage();
+      watch(ap, 'iPhone 13 agent box');
+      const at = touchKit(ap, await ac.newCDPSession(ap));
+      await ap.addInitScript(() => localStorage.setItem('eventide.agentKey', 'phone-key'));
+      let posts = 0;
+      await ap.route('**/eventide/api/agent', (route) => {
+        posts++;
+        const answer = { rows: [{ type: 'event', conditions: [{ object: 'Hero', code: 'overlaps', params: { other: 'Spark' } }], actions: [{ object: 'Spark', code: 'destroy' }, { code: 'add_global', params: { g: 'Score', v: '1' } }] }] };
+        route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, text: JSON.stringify(answer), usage: { input_tokens: 30, cache_read_input_tokens: 9000, cache_creation_input_tokens: 0, output_tokens: 90 }, remaining: 49 }) });
+      });
+      await ap.goto(`${appUrl}${appUrl.includes('?') ? '&' : '?'}sample`);
+      await ap.waitForFunction(() => window.__eventideReady === true && window.Eventide.app.project && window.Eventide.app.project.name === 'Lantern Hop', null, { timeout: 15000 });
+      await ap.evaluate(() => { const { app } = window.Eventide; app.setFrame(1); app.setView('eventlist'); });
+      await ap.waitForSelector('[data-action="agent-toggle"]', { timeout: 5000 });
+      await ap.evaluate(() => document.querySelector('[data-action="agent-toggle"]').scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+      const hiddenAtStart = await ap.evaluate(() => document.querySelector('.agent-box').hidden);
+      await at.tapSel('[data-action="agent-toggle"]');
+      await ap.waitForSelector('.agent-box:not([hidden])', { timeout: 3000 });
+      await sleep(150);
+      const ab = await ap.evaluate(() => ({ box: rectOf('.agent-box'), input: rectOf('.agent-input'), go: rectOf('[data-action="agent-go"]'), font: getComputedStyle(document.querySelector('.agent-input')).fontSize, ov: overflowProbe() }));
+      check('[iPhone 13] the agent box starts hidden and opens across the phone width', hiddenAtStart && inView(ab.box) && ab.box.w <= ab.box.W + 1 && inView(ab.input) && inView(ab.go) && ab.ov.scrolled === 0, `box ${Math.round(ab.box.w)} of ${ab.box.W}; ${ab.ov.count ? ab.ov.offenders.join(', ') : 'no overflow'}`);
+      check('[iPhone 13] the request box does not zoom the page when tapped (16px text)', ab.font === '16px', ab.font);
+      const at2 = await ap.evaluate(smallTargets, '.agent-box');
+      check('[iPhone 13] agent box buttons are at least 40px', at2.small.length === 0, `${at2.total} targets${at2.small.length ? `; small: ${at2.small.slice(0, 5).join(', ')}` : ''}`);
+      await ap.fill('.agent-input', 'When the hero touches a spark, destroy it and add 1 to score');
+      const before = await ap.evaluate(() => window.Eventide.app.history.length);
+      await at.tapSel('[data-action="agent-go"]');
+      await ap.waitForSelector('[data-action="agent-accept"]', { timeout: 5000 });
+      await ap.evaluate(() => document.querySelector('[data-action="agent-accept"]').scrollIntoView({ block: 'nearest' }));
+      const pr = await ap.evaluate(() => ({ rows: rectOf('.agent-rows'), accept: rectOf('[data-action="agent-accept"]'), ov: overflowProbe() }));
+      check('[iPhone 13] the preview fits the screen', posts === 1 && inView(pr.rows, 2) && inView(pr.accept) && pr.ov.scrolled === 0, `rows ${pr.rows ? Math.round(pr.rows.w) : '?'} wide`);
+      await at.tapSel('[data-action="agent-accept"]');
+      await ap.waitForSelector('[data-action="agent-undo"]', { timeout: 3000 });
+      const done = await ap.evaluate(() => { const { app } = window.Eventide; const evs = app.frame.events; return { hist: app.history.length, last: evs[evs.length - 1].conditions[0].code }; });
+      check('[iPhone 13] Accept adds the rows as one undo step', done.hist === before + 1 && done.last === 'overlaps', JSON.stringify(done));
+      await ac.close();
+    }
+
     // ================================================================ desktop: nothing of the phone UI shows
     const dctx = await newContext({ viewport: { width: 1400, height: 900 } });
     const dp = await dctx.newPage();

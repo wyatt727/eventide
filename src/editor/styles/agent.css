@@ -1,0 +1,41 @@
+/* The agent box (src/editor/agent/ui.js): a small panel between the event toolbar and the rows. */
+.agent-box {
+  flex: none; display: flex; flex-direction: column; gap: 6px; max-height: 55%; overflow: auto;
+  padding: 8px 12px 10px; border-bottom: 1px solid var(--line); background: var(--panel-2, var(--panel)); font-size: 13px;
+}
+.agent-box[hidden] { display: none; }
+.agent-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.agent-title { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--accent); flex: none; }
+.agent-hint { color: var(--muted); font-size: 12px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.agent-ask { display: flex; flex-direction: column; gap: 6px; max-width: 1000px; }
+.agent-input { width: 100%; min-height: 44px; resize: vertical; line-height: 1.4; }
+.agent-actions, .agent-prevbtns, .agent-keyrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.agent-status { color: var(--muted); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
+.agent-status[data-kind='error'] { color: var(--bad); }
+.agent-keypanel { display: flex; flex-direction: column; gap: 6px; max-width: 640px; padding: 8px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--panel); }
+.agent-keypanel[hidden] { display: none; }
+.agent-keyrow > span:first-child { color: var(--muted); font-size: 12px; flex: none; }
+.agent-keyrow .input { flex: 1; min-width: 160px; }
+.agent-keynote { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.agent-preview { display: flex; flex-direction: column; gap: 6px; max-width: 1000px; }
+.agent-preview:empty { display: none; }
+.agent-prevhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.agent-where, .agent-usage { color: var(--muted); font-size: 12px; }
+.agent-note { margin: 0; padding: 4px 8px; border-left: 3px solid var(--sel); background: var(--sel-soft); border-radius: 0 4px 4px 0; }
+.agent-adds { margin: 0; padding-left: 20px; color: var(--muted); font-size: 12px; }
+.agent-rows { padding: 0; max-width: none; border: 1px dashed var(--accent); border-radius: var(--radius); padding: 4px; }
+.agent-rows .evl-line:hover { background: none; }
+.agent-problems { padding: 6px 10px; border: 1px solid var(--bad); border-radius: var(--radius); background: var(--bad-soft); }
+.agent-problems p { margin: 0 0 4px; }
+.agent-problems ul { margin: 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
+.agent-done { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--good); }
+.agent-toggle.on { background: var(--accent-soft); border-color: var(--accent); }
+
+@media (max-width: 600px) {
+  .agent-box { max-height: 60%; padding: 6px 8px 8px; }
+  .agent-hint { display: none; }
+  .agent-title { margin-right: auto; }
+  .agent-rows .evl-row { margin-left: calc(var(--depth, 0) * 10px); }
+  .agent-rows .evl-kw { width: 30px; }
+  .agent-input { font-size: 16px; } /* no zoom-on-focus on phones */
+}

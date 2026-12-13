@@ -8,6 +8,7 @@ import { showMenu } from '../ui/menu.js';
 import { frameColumns, targetIcon, clearIconCache } from '../events/columns.js';
 import { describeCondition, describeAction } from '../events/describe.js';
 import * as ops from '../events/ops.js';
+import { agentBoxEl } from '../agent/ui.js';
 import {
   eventToolbar, clickSelect, startRowDrag, visibleRowIds, eventMenu, conditionMenu, cellMenu, itemMenu,
   eventViewCommand, columnTakesActions, eventSummary, addColumnFlow,
@@ -27,7 +28,7 @@ app.registerView({
     const toolbar = eventToolbar('events');
     const scroller = h('div', { class: 'evg-scroll', tabIndex: -1 });
     container.classList.add('ev-view');
-    container.append(toolbar.el, scroller);
+    container.append(toolbar.el, agentBoxEl(), scroller);
 
     let cols = [];
     let lastFrameId = null;

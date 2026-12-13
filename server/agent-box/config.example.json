@@ -1,0 +1,16 @@
+{
+  "enabled": true,
+  "port": 8476,
+  "keyHashes": ["<sha256 hex of the access key>"],
+  "dailyCap": 50,
+  "perMinute": 6,
+  "maxRequestBytes": 65536,
+  "timeoutSeconds": 60,
+  "model": "sonnet",
+  "claudeBin": "/home/debian/.npm-global/bin/claude",
+  "referencePath": "/var/www/html/eventide/agent-reference.md",
+  "workDir": "/home/debian/eventide-agent/empty",
+  "statePath": "/home/debian/eventide-agent/state.json",
+  "logPath": "/home/debian/eventide-agent/logs/agent.log",
+  "timeZone": "America/New_York"
+}

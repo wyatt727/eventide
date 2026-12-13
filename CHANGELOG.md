@@ -2,6 +2,16 @@
 
 The same list appears in the editor under Help > What's new.
 
+## 1.6 (2026-12-13)
+
+- Ask AI: a small box in the event editor turns a plain-English request, such as "when the player touches a coin, destroy the coin and add 1 to score", into event rows. Press Ask AI in the event toolbar to open it; it stays closed until you do, and it works on phones too.
+- You always see the rows first, as a preview that reads like the event list. Accept adds them, Edit adds them and opens the first line for changes, and Discard drops them. Adding is one undo step, and the box offers Undo right after.
+- Added rows are ordinary rows: nothing marks them as made by the AI, and you edit, move and delete them like any others. It works in frame events and in object events (with Self), and with For each, object groups and event groups. Select a group first to add the rows into it.
+- Eventide checks every row before you see it: unknown conditions or actions, wrong parameters and objects the project does not have are refused with a plain reason, and the AI gets one more try with the problems listed. New global names and value names it needs are added in the same undo step, and the preview says so.
+- Only names are sent: object names with their value names, groups and animations, global, frame and sound names, and the rows of the events being edited. No pictures, sounds or positions.
+- The box needs an access key (Key, in the box; it stays in this browser) and has a daily limit. Help > Ask AI explains the box, and docs/AGENT-BOX.md the server behind it.
+- docs/AGENT-REFERENCE.md, the reference the AI works from, is generated from Eventide's own list of conditions, actions and functions, and a test fails if it ever falls behind.
+
 ## 1.5 (2026-12-13)
 
 - Object events: an object can have its own events, and they run once for every copy of it, each copy on its own (as in Clickteam Fusion). Duplicated enemies now act independently: "X of Self > 300: set B of Self to 1" changes only the enemies past 300.
