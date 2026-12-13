@@ -4,6 +4,7 @@ import { app } from '../app.js';
 import { h, clear, dragPointer } from '../dom.js';
 import { icon } from '../icons.js';
 import { chooseDialog } from '../ui/dialogs.js';
+import { showMenu } from '../ui/menu.js';
 import { registry } from '../../runtime/index.js';
 import { walkEvents } from '../../runtime/util.js';
 import { describeAction, describeCondition, targetKind } from './describe.js';
@@ -49,6 +50,7 @@ export function eventToolbar(kind) {
     tbtn('New event', 'plus', 'Add an event (Insert)', () => app.run('events.newEvent'), 'new-event'),
     tbtn('Group', 'group', 'New group (wraps the selected rows)', () => app.run('events.newGroup'), 'new-group'),
     tbtn('Comment', 'comment', 'New comment', () => app.run('events.newComment'), 'new-comment'),
+    tbtn('Templates', 'template', 'Save rows as a template, or insert one you saved', (e) => showMenu(templateMenu(), { anchor: e.currentTarget }), 'templates'),
     h('span', { class: 'sep' }),
     h('span', { class: 'label' }, 'Frame'), frameSel,
     h('span', { class: 'sep' }),
@@ -58,6 +60,18 @@ export function eventToolbar(kind) {
     h('span', { class: 'spacer', style: { flex: '1' } }),
     h('span', { class: 'ev-switch', role: 'group', 'aria-label': 'Event view' }, switchBtn('events', 'Grid', 'grid'), switchBtn('eventlist', 'List view', 'list')));
   return { el, update };
+}
+
+/** The toolbar's Templates menu. */
+export function templateMenu() {
+  const has = ops.selection.ids.size > 0;
+  return [
+    { header: 'Event templates' },
+    { label: 'Insert template...', icon: 'template', run: () => app.call('insertTemplate', { afterId: ops.selection.anchor }) },
+    { label: has ? 'Save selected rows as template...' : 'Save as template (select rows first)', icon: 'save', disabled: !has, run: () => app.call('saveTemplate', ops.selectedItems().map((i) => i.id)) },
+    '-',
+    { label: 'Template library...', icon: 'folder', run: () => app.call('templateLibrary') },
+  ];
 }
 
 function setAllCollapsed(collapsed) {
@@ -194,6 +208,8 @@ export function eventMenu(ev) {
     { label: 'Add comment above', icon: 'comment', run: () => ops.flowNewComment({ beforeId: ev.id }) },
     { label: many ? 'Group the selected rows...' : 'Put in a new group...', icon: 'group', run: () => ops.flowNewGroup({ wrapIds: ids }) },
     { label: allOff ? 'Enable' : 'Disable', icon: allOff ? 'eye' : 'eyeOff', shortcut: '', run: () => ops.setEnabled(ids, allOff) },
+    { label: many ? 'Save rows as template...' : 'Save as template...', icon: 'template', run: () => app.call('saveTemplate', ops.selectedItems().map((i) => i.id)) },
+    { label: 'Insert template below...', icon: 'template', run: () => app.call('insertTemplate', { afterId: ev.id }) },
     '-',
     { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', run: () => ops.copyItems(null) },
     { label: 'Cut', icon: 'cut', shortcut: 'Ctrl+X', run: () => ops.copyItems(null, { cut: true }) },
@@ -287,6 +303,8 @@ export function groupMenu(g) {
     { label: 'Insert event above', icon: 'up', run: () => ops.flowNewEvent({ beforeId: g.id }) },
     { label: 'Add comment above', icon: 'comment', run: () => ops.flowNewComment({ beforeId: g.id }) },
     { label: 'Ungroup', run: () => ops.ungroup(g.id) },
+    { label: 'Save as template...', icon: 'template', run: () => app.call('saveTemplate', ops.selectedItems().map((i) => i.id)) },
+    { label: 'Insert template below...', icon: 'template', run: () => app.call('insertTemplate', { afterId: g.id }) },
     '-',
     { label: 'Copy', icon: 'copy', run: () => ops.copyItems(null) },
     { label: 'Cut', icon: 'cut', run: () => ops.copyItems(null, { cut: true }) },
@@ -303,6 +321,8 @@ export function commentMenu(c) {
     { label: 'Edit...', icon: 'pencil', run: () => ops.flowEditComment(c.id) },
     { label: 'Insert event below', icon: 'down', run: () => ops.flowNewEvent({ afterId: c.id }) },
     { label: 'Add comment above', icon: 'comment', run: () => ops.flowNewComment({ beforeId: c.id }) },
+    { label: ops.selection.ids.size > 1 ? 'Save rows as template...' : 'Save as template...', icon: 'template', run: () => app.call('saveTemplate', ops.selectedItems().map((i) => i.id)) },
+    { label: 'Insert template below...', icon: 'template', run: () => app.call('insertTemplate', { afterId: c.id }) },
     '-',
     { label: 'Copy', icon: 'copy', run: () => ops.copyItems(null) },
     { label: 'Cut', icon: 'cut', run: () => ops.copyItems(null, { cut: true }) },

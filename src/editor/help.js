@@ -2,6 +2,7 @@
 // (rendered from docs/EXTENSIONS.md so the docs and the in-app help never drift apart).
 import './styles/views.css';
 import extensionsDoc from '../../docs/EXTENSIONS.md?raw';
+import templatesDoc from '../../docs/TEMPLATES.md?raw';
 import { app } from './app.js';
 import { h, clear } from './dom.js';
 import { openDialog } from './ui/dialogs.js';
@@ -142,6 +143,7 @@ const TOPICS = {
     h('p', null, 'File > Export makes a zip with index.html, the player and your game data. It runs offline in any modern browser on Linux, Windows, macOS and phones. Upload the folder to any web host to share it. You can also export one single HTML file.'),
     h('h2', null, 'Saving'),
     h('p', null, 'File > Save downloads a .eventide.json project file. Open it again with File > Open. The browser also keeps an autosaved copy, offered on the start screen.'))],
+  templates: ['Event templates', () => h('div', { class: 'md' }, renderMarkdown(templatesDoc))],
   extensions: ['Writing extensions', () => h('div', { class: 'md' }, renderMarkdown(extensionsDoc))],
   whatsnew: ["What's new", () => h('div', { class: 'whats-new' },
     ...WHATS_NEW.map((r) => h('div', null,

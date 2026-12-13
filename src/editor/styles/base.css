@@ -180,7 +180,7 @@ input[type='range'] { accent-color: var(--accent); }
 .section-body { padding: 2px 12px 12px; }
 
 /* ------------------------------------------------------------ the window */
-.shell { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+.shell { display: grid; grid-template-rows: auto 1fr auto; grid-template-columns: minmax(0, 1fr); height: 100%; } /* one column no wider than the window: a long status message gets "..." instead of widening the page */
 .topbar {
   display: flex; align-items: center; gap: 4px; padding: 0 8px; min-height: 40px;
   background: var(--panel); border-bottom: 1px solid var(--line); flex-wrap: wrap;

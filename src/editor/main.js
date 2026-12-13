@@ -25,6 +25,7 @@ import './dialogs/sounds.js';
 import './dialogs/settings.js';
 import './dialogs/globals.js';
 import './dialogs/extensions.js';
+import './templates/ui.js';
 import './preview.js';
 import './export.js';
 import './start.js';
@@ -164,10 +165,10 @@ const menus = [
       { label: 'Light theme', checked: prefs.theme === 'light', run: () => setPref('theme', 'light') },
     ],
   },
-  { label: 'Insert', items: () => [{ header: 'New object' }, ...objectTypeItems(), '-', cmd('newFrame')] },
+  { label: 'Insert', items: () => [{ header: 'New object' }, ...objectTypeItems(), '-', cmd('newFrame'), '-', { header: 'Event templates' }, cmd('templates.insert'), cmd('templates.save'), cmd('templates.library')] },
   { label: 'Project', items: () => [cmd('appProperties'), cmd('globals'), cmd('sounds'), cmd('extensions')] },
   { label: 'Run', items: () => [cmd('runApp'), cmd('runFrame')] },
-  { label: 'Help', items: () => [cmd('help'), cmd('shortcuts'), { label: 'Writing extensions', icon: 'puzzle', run: () => app.call('openHelp', 'extensions') }, '-', { label: "What's new", icon: 'sparkle', run: () => app.call('openHelp', 'whatsnew') }, { label: 'About Eventide', run: () => app.call('openHelp', 'about') }] },
+  { label: 'Help', items: () => [cmd('help'), cmd('shortcuts'), { label: 'Event templates', icon: 'template', run: () => app.call('openHelp', 'templates') }, { label: 'Writing extensions', icon: 'puzzle', run: () => app.call('openHelp', 'extensions') }, '-', { label: "What's new", icon: 'sparkle', run: () => app.call('openHelp', 'whatsnew') }, { label: 'About Eventide', run: () => app.call('openHelp', 'about') }] },
 ];
 
 const toolbar = [

@@ -471,6 +471,41 @@ async function main() {
     });
     check(`[${P}] a finger stroke paints pixels in the pixel editor`, painted.n > 3, `${painted.n} painted pixels`);
 
+    // 1.3 event templates by finger: press and hold a group, Save as template..., the dialog fits and its buttons are tappable
+    await page.evaluate(() => window.Eventide.app.setView('events'));
+    await sleep(250);
+    const gcell = await page.evaluate(() => {
+      const g = document.querySelector('.evg-groupcell .evg-gname');
+      if (!g) return null;
+      g.scrollIntoView({ block: 'center', inline: 'start' });
+      return rectOf(g);
+    });
+    if (gcell) {
+      await sleep(150);
+      const g2 = await page.evaluate(() => rectOf('.evg-groupcell .evg-gname'));
+      await t.hold(g2.x + Math.min(20, g2.w / 2), g2.cy, 750);
+      await page.waitForSelector('.menu', { timeout: 2000 }).catch(() => {});
+      const gm = await page.evaluate(() => {
+        const items = [...document.querySelectorAll('.menu .menu-item')];
+        const save = items.find((e) => /^Save as template/.test(e.innerText.trim()));
+        return { labels: items.map((e) => e.innerText.trim()).filter((x) => /template/i.test(x)), save: save ? rectOf(save) : null };
+      });
+      check(`[${P}] press and hold a group: Save as template and Insert template below`, !!gm.save && gm.labels.some((x) => /Insert template below/.test(x)), gm.labels.join(' | '));
+      if (gm.save) {
+        await t.tap(gm.save.cx, gm.save.cy);
+        await page.waitForSelector('.tpl-save-dlg [data-id="name"]', { timeout: 3000 }).catch(() => {});
+        await sleep(150);
+        const sd13 = await page.evaluate(() => ({ dlg: rectOf('.tpl-save-dlg'), x: rectOf('.tpl-save-dlg .dlg-x'), small: smallTargets('.tpl-save-dlg .dlg-foot').small, roles: document.querySelectorAll('.tpl-save-dlg input[data-role]').length }));
+        check(`[${P}] the Save as template dialog fits the screen, buttons big enough to tap`, inView(sd13.dlg) && inView(sd13.x) && sd13.small.length === 0, `${sd13.dlg ? `${Math.round(sd13.dlg.w)}x${Math.round(sd13.dlg.h)}` : 'missing'}, ${sd13.roles} roles${sd13.small.length ? `; small: ${sd13.small.join(', ')}` : ''}`);
+        await page.fill('.tpl-save-dlg [data-id="name"]', 'Finger template');
+        await t.tapSel('.tpl-save-dlg .dlg-foot [data-id="save"]');
+        await page.waitForFunction(() => !document.querySelector('.tpl-save-dlg'), null, { timeout: 3000 }).catch(() => {});
+        const savedT = await page.evaluate(() => ({ ok: !!window.__eventideTemplates.library().findByName('Finger template'), W: innerWidth, docW: document.documentElement.scrollWidth, status: document.querySelector('.status-text').textContent }));
+        check(`[${P}] tapping Save template puts it in the library`, savedT.ok, savedT.status);
+        check(`[${P}] a long status message does not widen the page`, savedT.W === 390 && savedT.docW <= 391, `window ${savedT.W}px, page ${savedT.docW}px`);
+      }
+    } else check(`[${P}] press and hold a group: Save as template and Insert template below`, false, 'no group in the sample');
+
     // pixel editor 1.2 controls: oval tool, palette picker, canvas size anchors, all tappable
     await page.evaluate(() => { window.Eventide.app.call('newImage', { w: 16, h: 16, name: 'Finger oval' }); });
     await page.waitForSelector('.pxe-dlg canvas', { timeout: 5000 });
@@ -511,6 +546,94 @@ async function main() {
       await sleep(200);
       const disc = await page.evaluate(() => [...document.querySelectorAll('.dlg .btn')].map((b) => rectOf(b) && { t: b.textContent, r: rectOf(b) }).find((b) => /discard|don.t save|close/i.test(b.t)));
       if (disc) await t.tap(disc.r.cx, disc.r.cy);
+      await sleep(200);
+    }
+
+    // 1.3 pixel editor selection by finger: Box select, move, and the strip buttons (no Enter, Esc or Delete keys)
+    await page.evaluate(() => { window.__smokeSelTouch = window.Eventide.app.call('newImage', { w: 16, h: 16, name: 'Finger select' }); });
+    await page.waitForSelector('.pxe-dlg canvas', { timeout: 5000 });
+    await sleep(250);
+    const pxAt = (px, py) => page.evaluate(([x, y]) => {
+      const c = document.querySelector('.pxe-dlg .pxe-canvas');
+      const r = c.getBoundingClientRect();
+      const z = Math.max(1, Math.min(48, Math.floor(Math.min((c.width - 32) / 16, (c.height - 32) / 16)) || 1));
+      const ox = Math.round((c.width - 16 * z) / 2);
+      const oy = Math.round((c.height - 16 * z) / 2);
+      const k = r.width / c.width;
+      return { x: r.x + (ox + (x + 0.5) * z) * k, y: r.y + (oy + (y + 0.5) * z) * k };
+    }, [px, py]);
+    // is the picture showing a black pixel at (px, py)? (reads the editor's own canvas, the middle of that pixel)
+    const shown = (px, py) => page.evaluate(([x, y]) => {
+      const c = document.querySelector('.pxe-dlg .pxe-canvas');
+      const z = Math.max(1, Math.min(48, Math.floor(Math.min((c.width - 32) / 16, (c.height - 32) / 16)) || 1));
+      const ox = Math.round((c.width - 16 * z) / 2);
+      const oy = Math.round((c.height - 16 * z) / 2);
+      const d = c.getContext('2d').getImageData(Math.floor(ox + (x + 0.5) * z), Math.floor(oy + (y + 0.5) * z), 1, 1).data;
+      return d[0] < 16 && d[1] < 16 && d[2] < 16;
+    }, [px, py]);
+    const fingerDrag = async (a, b) => {
+      const p0 = await pxAt(...a);
+      const p1 = await pxAt(...b);
+      await t.drag(p0, p1, 10);
+      await sleep(60);
+    };
+    const selState13 = () => page.evaluate(() => { const b = document.querySelector('.pxe-selbar'); return b.hidden ? 'hidden' : b.dataset.state; });
+    const tapTool = async (id) => {
+      const b = await page.evaluate((tid) => { const el = document.querySelector(`.pxe-dlg [data-tool="${tid}"]`); if (el) el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); return el ? rectOf(el) : null; }, id);
+      if (b) await t.tap(b.cx, b.cy);
+      await sleep(250); // the strip above the picture may come or go; the picture fits itself again
+      return !!b;
+    };
+    const tapSelBtn = async (action) => {
+      await t.tapSel(`.pxe-selbar .pxe-sel-btn[data-action="${action}"]`);
+      await sleep(80);
+    };
+    await tapTool('pencil');
+    await fingerDrag([2, 4], [9, 4]);
+    const stroke = await shown(5, 4);
+    const boxTool = await tapTool('select');
+    const strip = await page.evaluate(() => ({ bar: rectOf('.pxe-selbar'), small: smallTargets('.pxe-selbar').small, n: [...document.querySelectorAll('.pxe-selbar .pxe-sel-btn')].filter((b) => !b.hidden).length, cv: rectOf('.pxe-dlg .pxe-canvas') }));
+    check(`[${P}] Box select shows the selection buttons above the picture, big enough to tap`, stroke && boxTool && inView(strip.bar) && strip.n >= 2 && strip.small.length === 0 && strip.bar.bottom <= strip.cv.y + 1, `${strip.n} buttons${strip.small.length ? `; small: ${strip.small.join(', ')}` : ''}`);
+    await fingerDrag([1, 3], [10, 5]);
+    const fsel = await selState13();
+    await fingerDrag([5, 4], [5, 10]);
+    const fmove = { state: await selState13(), dest: await shown(5, 10), hole: await shown(5, 4) };
+    check(`[${P}] a finger box selects; dragging inside moves the pixels`, fsel === 'selected' && fmove.state === 'floating' && fmove.dest && !fmove.hole, JSON.stringify({ fsel, ...fmove }));
+    await tapSelBtn('cancel');
+    const fback = { state: await selState13(), home: await shown(5, 4), dest: await shown(5, 10) };
+    check(`[${P}] Put back cancels the move`, fback.state === 'selected' && fback.home && !fback.dest, JSON.stringify(fback));
+    await fingerDrag([5, 4], [5, 10]);
+    await tapSelBtn('drop');
+    const fdrop = { state: await selState13(), dest: await shown(5, 10), hole: await shown(5, 4) };
+    await tapSelBtn('copy');
+    await tapSelBtn('delete');
+    const fdel = await shown(5, 10);
+    await tapSelBtn('paste');
+    const fpaste = { state: await selState13(), dest: await shown(5, 10) };
+    await tapSelBtn('drop');
+    check(`[${P}] Drop, Copy, Delete and Paste buttons work by finger`, fdrop.state === 'selected' && fdrop.dest && !fdrop.hole && !fdel && fpaste.state === 'floating' && fpaste.dest, JSON.stringify({ fdrop, fdel, fpaste }));
+    await sleep(400);
+    await t.tapSel('.pxe-dlg .dlg-foot .btn.primary');
+    await page.waitForFunction(() => !document.querySelector('.pxe-dlg'), null, { timeout: 4000 }).catch(() => {});
+    const fpic = await page.evaluate(async () => {
+      const id = await Promise.race([window.__smokeSelTouch, new Promise((r) => setTimeout(() => r(null), 2000))]);
+      const meta = id && window.Eventide.app.project.assets.images[id];
+      if (!meta) return null;
+      const img = new Image();
+      img.src = meta.data;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      const row = (y) => { let r = ''; for (let x = 0; x < c.width; x++) r += d[(y * c.width + x) * 4 + 3] ? '#' : '.'; return r; };
+      return { r4: row(4), r10: row(10) };
+    });
+    check(`[${P}] Save keeps the moved pixels`, !!fpic && fpic.r4 === '................' && /^\.\.#{8}\.{6}$/.test(fpic.r10), JSON.stringify(fpic));
+    if (await page.evaluate(() => !!document.querySelector('.pxe-dlg'))) {
+      await page.keyboard.press('Escape');
       await sleep(200);
     }
 

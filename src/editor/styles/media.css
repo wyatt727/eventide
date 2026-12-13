@@ -18,7 +18,8 @@
 .pxe-tools .icon-btn { width: 30px; height: 30px; }
 .pxe-sep { width: 22px; height: 1px; background: var(--line); margin: 5px 0; flex: none; }
 .pxe-dot { display: block; border-radius: 1px; background: currentColor; }
-.pxe-stage { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas-bg); }
+.pxe-stage { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden; background: var(--canvas-bg); }
+.pxe-view { position: relative; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .pxe-canvas {
   position: absolute; inset: 0; width: 100%; height: 100%; display: block;
   image-rendering: pixelated; cursor: crosshair; touch-action: none; outline: none;
@@ -26,6 +27,15 @@
 .pxe-canvas[data-tool='picker'] { cursor: copy; }
 .pxe-canvas[data-tool='fill'] { cursor: cell; }
 .pxe-canvas.panning { cursor: grab; }
+.pxe-canvas.over-sel { cursor: move; }
+/* selection buttons in a strip above the picture (touch screens have no Enter, Esc or Delete) */
+.pxe-selbar {
+  flex: none; display: flex; flex-wrap: wrap; justify-content: center; gap: 4px;
+  padding: 4px 6px; border-bottom: 1px solid var(--line-soft); background: var(--panel);
+}
+.pxe-selbar[hidden], .pxe-selbar .btn[hidden] { display: none; }
+.pxe-selbar .btn { gap: 4px; }
+.pxe-selbar[data-state='floating'] .pxe-sel-btn[data-action='drop'] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
 .pxe-side {
   width: 216px; flex: none; display: flex; flex-direction: column; gap: 12px; padding: 10px 12px;
   border-left: 1px solid var(--line-soft); overflow-y: auto; background: var(--panel);

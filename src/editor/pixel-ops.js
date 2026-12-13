@@ -94,15 +94,19 @@ export function normalizeHex(v) {
 // ---------------------------------------------------------------- drawing
 // Every shape draws through a "plot" function, so mirror drawing works the same for all tools.
 
-/** A function that paints one pixel, plus its mirror images when mirror.x (left-right) or mirror.y (up-down) is on. */
-export function makePlot(bm, c, mirror = null) {
+/**
+ * A function that paints one pixel, plus its mirror images when mirror.x (left-right) or mirror.y (up-down) is on.
+ * clip(x, y) (optional, from a selection) says where painting is allowed.
+ */
+export function makePlot(bm, c, mirror = null, clip = null) {
   const mx = !!(mirror && mirror.x);
   const my = !!(mirror && mirror.y);
+  const set = clip ? (x, y) => { if (clip(x, y)) bm.set(x, y, c); } : (x, y) => bm.set(x, y, c);
   return (x, y) => {
-    bm.set(x, y, c);
-    if (mx) bm.set(bm.w - 1 - x, y, c);
-    if (my) bm.set(x, bm.h - 1 - y, c);
-    if (mx && my) bm.set(bm.w - 1 - x, bm.h - 1 - y, c);
+    set(x, y);
+    if (mx) set(bm.w - 1 - x, y);
+    if (my) set(x, bm.h - 1 - y);
+    if (mx && my) set(bm.w - 1 - x, bm.h - 1 - y);
   };
 }
 
@@ -246,10 +250,13 @@ export function constrainEnd(start, end, kind) {
   return { x: start.x + (dx < 0 ? -d : d), y: start.y + (dy < 0 ? -d : d) };
 }
 
-/** Contiguous fill (4-way) of every pixel matching the clicked color exactly. Returns true when anything changed. */
-export function floodFill(bm, x, y, c) {
+/**
+ * Contiguous fill (4-way) of every pixel matching the clicked color exactly. Returns true when anything changed.
+ * clip(x, y) (optional, from a selection) keeps the fill inside the selected pixels.
+ */
+export function floodFill(bm, x, y, c, clip = null) {
   const target = bm.get(x, y);
-  if (!target || sameColor(target, c)) return false;
+  if (!target || sameColor(target, c) || (clip && !clip(x, y))) return false;
   const seen = new Uint8Array(bm.w * bm.h);
   const stack = [x, y];
   while (stack.length) {
@@ -259,6 +266,7 @@ export function floodFill(bm, x, y, c) {
     const k = py * bm.w + px;
     if (seen[k]) continue;
     seen[k] = 1;
+    if (clip && !clip(px, py)) continue;
     if (!sameColor(bm.get(px, py), target)) continue;
     bm.set(px, py, c);
     stack.push(px + 1, py, px - 1, py, px, py + 1, px, py - 1);
@@ -267,23 +275,26 @@ export function floodFill(bm, x, y, c) {
 }
 
 /** Repaint every pixel of the color at (x, y), connected or not. Returns true when anything changed. */
-export function replaceColor(bm, x, y, c) {
+export function replaceColor(bm, x, y, c, clip = null) {
   const target = bm.get(x, y);
-  if (!target || sameColor(target, c)) return false;
+  if (!target || sameColor(target, c) || (clip && !clip(x, y))) return false;
   for (let py = 0; py < bm.h; py++) {
-    for (let px = 0; px < bm.w; px++) if (sameColor(bm.get(px, py), target)) bm.set(px, py, c);
+    for (let px = 0; px < bm.w; px++) if ((!clip || clip(px, py)) && sameColor(bm.get(px, py), target)) bm.set(px, py, c);
   }
   return true;
 }
 
-/** Fill at (x, y) and at its mirror points. everywhere: replace the color in the whole picture. */
-export function fillAt(bm, x, y, c, { mirror = null, everywhere = false } = {}) {
+/**
+ * Fill at (x, y) and at its mirror points. everywhere: replace the color in the whole picture (or the whole
+ * selection). clip(x, y) (optional) keeps it inside the selected pixels.
+ */
+export function fillAt(bm, x, y, c, { mirror = null, everywhere = false, clip = null } = {}) {
   const seeds = [[x, y]];
   if (mirror && mirror.x) seeds.push([bm.w - 1 - x, y]);
   if (mirror && mirror.y) seeds.push([x, bm.h - 1 - y]);
   if (mirror && mirror.x && mirror.y) seeds.push([bm.w - 1 - x, bm.h - 1 - y]);
   let changed = false;
-  for (const [sx, sy] of seeds) if ((everywhere ? replaceColor : floodFill)(bm, sx, sy, c)) changed = true;
+  for (const [sx, sy] of seeds) if ((everywhere ? replaceColor : floodFill)(bm, sx, sy, c, clip)) changed = true;
   return changed;
 }
 

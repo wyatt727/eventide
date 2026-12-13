@@ -2,6 +2,17 @@
 
 The same list appears in the editor under Help > What's new.
 
+## 1.3 (2026-12-12)
+
+- Event templates: save a group of events once and insert it into any project. Right-click a group (or press and hold on a touch screen) and pick "Save as template...", or use the template button on the group's header. Selected rows can be saved too; they are put in a group first.
+- Templates turn the objects they use into roles, such as "Player". When you insert one, pick which object plays each role or let Eventide make a new static Active for it. Named alterable values, texts, flags, globals, frames and sounds come along and are matched by name or added.
+- Inserted templates are ordinary rows in a new group that you can edit like anything else. One Undo takes the whole insert back, including any objects it made.
+- Template library (Templates > Template library...): rename, describe, delete, and export or import single templates or the whole library as .eventide-template.json files. It starts with an example: "Custom 8-direction movement (static object)".
+- Box select (M) and Lasso (Q) in the pixel editor: drag a box or draw around pixels, then drag inside the selection to move them. Moved pixels leave transparency behind and float until you click outside, press Enter or pick another tool. Esc puts them back where they were.
+- Selections in the pixel editor: arrow keys nudge by 1 pixel (Shift for 10), Delete clears, Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste (also into another frame), Ctrl+A selects all and Ctrl+D deselects. Drawing and fill stay inside the selection. Each move is one Undo step.
+- On touch screens a strip above the picture has Drop, Put back, Delete, Copy, Cut, Paste, All and Deselect buttons while a selection tool is in use or something is selected. Drag with one finger to move the selection.
+- Fixed: on phones, a long message in the status bar no longer makes the whole page wider than the screen.
+
 ## 1.2 (2026-12-12)
 
 - Resize objects in the frame editor: drag the edges or corners of a selected object. Actives stretch their picture (the game uses the new size for drawing and collisions); backdrops, text and counters change their width and height.

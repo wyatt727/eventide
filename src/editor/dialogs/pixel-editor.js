@@ -12,6 +12,10 @@ import {
   makePlot, stamp, drawLine, drawRect, drawEllipse, constrainEnd, fillAt, ANCHORS, resizeCanvas as resizeBitmapCanvas,
   describeCanvasChange, PALETTES, normalizePalette, addToPalette, removeFromPalette, pictureColors,
 } from '../pixel-ops.js';
+import {
+  rectSelection, lassoSelection, selectAll, selContains, selectionClip, isFloating, moveSelection, liftSelection,
+  dropSelection, flatten, deleteSelection, clipboardFrom, pasteSelection, selectionOutline,
+} from '../pixel-select.js';
 
 // The drawing math lives in ../pixel-ops.js (no DOM, unit tested). These stay exported from here for older imports.
 export { MAX_SIZE, Bitmap, cropBitmap, isBlankBitmap };
@@ -135,6 +139,9 @@ function askCanvasSize(w, hh, startAnchor = 'mc') {
 }
 
 // ---------------------------------------------------------------- the editor window
+// Copied pixels stay here while the page is open, so they can be pasted into another frame or picture.
+let clipboard = null;
+
 const TOOLS = [
   { id: 'pencil', icon: 'pencil', label: 'Pencil', key: 'b', tip: 'Shift-click draws a straight line from the last point.' },
   { id: 'eraser', icon: 'eraser', label: 'Eraser', key: 'e' },
@@ -143,10 +150,13 @@ const TOOLS = [
   { id: 'ellipse', icon: 'ellipse', label: 'Circle / oval', key: 'o', tip: 'Hold Shift for a perfect circle.' },
   { id: 'fill', icon: 'bucket', label: 'Fill', key: 'g', tip: 'Shift-click replaces that color everywhere.' },
   { id: 'picker', icon: 'picker', label: 'Pick a color', key: 'i', tip: 'Alt-click picks with any tool.' },
+  { id: 'select', icon: 'boxSelect', label: 'Box select', key: 'm', tip: 'Drag a box around pixels, then drag inside it to move them. Enter drops them, Esc puts them back.' },
+  { id: 'lasso', icon: 'lasso', label: 'Lasso select', key: 'q', tip: 'Draw around the pixels you want, then drag inside to move them. Enter drops them, Esc puts them back.' },
   { id: 'hotspot', icon: 'target', label: 'Hotspot', key: 'h', needsHotspot: true },
 ];
 const SHAPES = ['line', 'rect', 'ellipse'];
 const BRUSH_TOOLS = ['pencil', 'eraser', 'line', 'rect', 'ellipse'];
+const SELECT_TOOLS = ['select', 'lasso'];
 const CUSTOM = 'custom';
 const PICTURE = 'picture';
 
@@ -177,8 +187,11 @@ function runEditor(bitmap, { title, hotspot }) {
     recent: [],
     lastPaint: null, // last pencil/eraser point, for Shift-click lines
     anchor: 'mc',
+    sel: null, // the selection (see ../pixel-select.js); while it is "floating" its pixels are lifted off S.bm
   };
   let drag = null;
+  let antPhase = 0;
+  let antTimer = 0;
   const mirror = () => ({ x: S.mirrorX, y: S.mirrorY });
 
   // ---- elements
@@ -186,7 +199,24 @@ function runEditor(bitmap, { title, hotspot }) {
   canvas.setAttribute('autofocus', '');
   const ctx = canvas.getContext('2d');
   const src = document.createElement('canvas');
-  const stage = h('div', { class: 'pxe-stage' }, canvas);
+  const floatSrc = document.createElement('canvas');
+  // Selection buttons in a strip above the picture: touch screens have no Enter, Esc or Delete keys.
+  const selBtn = (action, ic, label, title, fn) => h('button', {
+    class: 'btn small pxe-sel-btn', type: 'button', title, dataset: { action }, onclick: () => { fn(); canvas.focus({ preventScroll: true }); },
+  }, icon(ic, 14), label);
+  const selButtons = {
+    drop: selBtn('drop', 'check', 'Drop', 'Put the moved pixels down here (Enter)', () => dropFloat()),
+    cancel: selBtn('cancel', 'x', 'Put back', 'Cancel the move: the pixels go back where they were (Esc)', () => cancelFloat()),
+    delete: selBtn('delete', 'trash', 'Delete', 'Make the selected pixels transparent (Delete)', () => deleteSel()),
+    copy: selBtn('copy', 'copy', 'Copy', 'Copy the selected pixels (Ctrl+C)', () => copySel()),
+    cut: selBtn('cut', 'cut', 'Cut', 'Copy the selected pixels and delete them (Ctrl+X)', () => cutSel()),
+    paste: selBtn('paste', 'paste', 'Paste', 'Paste the copied pixels, here or in another frame (Ctrl+V)', () => pasteSel()),
+    all: selBtn('all', 'boxSelect', 'All', 'Select the whole picture (Ctrl+A)', () => selectAllSel()),
+    none: selBtn('deselect', 'x', 'Deselect', 'Drop the pixels and remove the selection (Ctrl+D)', () => deselect()),
+  };
+  const selBar = h('div', { class: 'pxe-selbar', role: 'toolbar', 'aria-label': 'Selection', hidden: true }, Object.values(selButtons));
+  const view = h('div', { class: 'pxe-view' }, canvas);
+  const stage = h('div', { class: 'pxe-stage' }, selBar, view);
   const statusPos = h('span', { class: 'pxe-pos' }, '');
   const statusInfo = h('span', { class: 'pxe-info' }, '');
   const zoomLabel = h('span', { class: 'pxe-zoom-label' }, '');
@@ -307,6 +337,8 @@ function runEditor(bitmap, { title, hotspot }) {
   function setTool(id) {
     if (id === 'hotspot' && !hasHot) return;
     if (id === 'picker' && S.tool !== 'picker') S.toolBeforePick = S.tool;
+    // switching tools puts moved pixels down
+    if (id !== S.tool) dropFloat();
     S.tool = id;
     for (const [tid, b] of toolButtons) {
       b.classList.toggle('on', tid === id);
@@ -429,22 +461,166 @@ function runEditor(bitmap, { title, hotspot }) {
   alphaInput.addEventListener('input', () => setColor([S.color[0], S.color[1], S.color[2], Number(alphaInput.value)], { fromInputs: true }));
 
   // ---- undo
+  // Selections are never changed in place (see ../pixel-select.js), so a snapshot can keep S.sel as it is.
   function snapshot() {
-    return { bm: S.bm.clone(), hx: S.hx, hy: S.hy };
+    return { bm: S.bm.clone(), hx: S.hx, hy: S.hy, sel: S.sel };
   }
 
   function pushUndo() {
-    S.undo.push(snapshot());
+    const entry = snapshot();
+    S.undo.push(entry);
     if (S.undo.length > 80) S.undo.shift();
     S.redo = [];
     updateButtons();
+    return entry;
   }
 
   function restore(entry) {
     S.bm = entry.bm;
     S.hx = entry.hx;
     S.hy = entry.hy;
+    S.sel = entry.sel && entry.sel.w ? entry.sel : null;
     changed();
+  }
+
+  // ---- selection
+  // Moving: the first move lifts the selected pixels off the picture (leaving it transparent there) and they float
+  // until dropped (Enter, a click outside, another tool, Save). Every move is one undo step. Esc puts them back.
+  function liftForMove({ copy = false } = {}) {
+    const entry = pushUndo();
+    if (isFloating(S.sel)) {
+      // Ctrl-drag on pixels that are already floating leaves a copy where they are
+      if (copy) dropSelection(S.bm, S.sel);
+    } else S.sel = liftSelection(S.bm, S.sel, { copy, before: entry });
+    return entry;
+  }
+
+  /** Put floating pixels down. Part of the move before it, so not an undo step of its own. */
+  function dropFloat() {
+    if (!isFloating(S.sel)) return false;
+    S.sel = dropSelection(S.bm, S.sel);
+    S.redo = [];
+    changed();
+    refreshPicturePalette();
+    return true;
+  }
+
+  /** Esc: undo every move since the pixels were lifted (or pasted), as if they never moved. */
+  function cancelFloat() {
+    const sel = S.sel;
+    if (!isFloating(sel) || !sel.before) return false;
+    drag = null;
+    const i = S.undo.indexOf(sel.before);
+    if (i >= 0) S.undo.length = i;
+    restore({ ...sel.before, bm: sel.before.bm.clone() });
+    S.redo = [];
+    S.lastPaint = null;
+    updateButtons();
+    refreshPicturePalette();
+    app.status('Moved pixels put back');
+    return true;
+  }
+
+  function nudge(dx, dy) {
+    if (!S.sel) return;
+    liftForMove();
+    S.sel = moveSelection(S.sel, dx, dy);
+    changed();
+  }
+
+  function deleteSel() {
+    if (!S.sel) return false;
+    pushUndo();
+    const r = deleteSelection(S.bm, S.sel);
+    if (!r.changed) {
+      S.undo.pop();
+      updateButtons();
+      app.status('The selected pixels are already empty');
+      return false;
+    }
+    S.sel = r.sel;
+    changed();
+    refreshPicturePalette();
+    return true;
+  }
+
+  function copySel() {
+    if (!S.sel) return false;
+    clipboard = clipboardFrom(S.bm, S.sel);
+    app.status(`Copied ${clipboard.w} x ${clipboard.h} pixels`);
+    updateSelBar();
+    return true;
+  }
+
+  function cutSel() {
+    if (!copySel()) return false;
+    deleteSel();
+    return true;
+  }
+
+  function pasteSel() {
+    if (!clipboard) {
+      app.status('Nothing copied yet: select some pixels and Copy first');
+      return false;
+    }
+    dropFloat();
+    if (!SELECT_TOOLS.includes(S.tool)) setTool('select');
+    const entry = pushUndo();
+    S.sel = pasteSelection(clipboard, S.bm.w, S.bm.h, { before: entry });
+    changed();
+    app.status('Pasted: drag it into place, then Drop (Enter)');
+    return true;
+  }
+
+  function selectAllSel() {
+    dropFloat();
+    S.sel = selectAll(S.bm.w, S.bm.h);
+    draw();
+  }
+
+  function deselect() {
+    dropFloat();
+    S.sel = null;
+    draw();
+  }
+
+  /** Esc: cancel a selection being drawn, put moved pixels back, or remove the selection. */
+  function escapeSelection() {
+    if (drag && (drag.kind === 'select-box' || drag.kind === 'select-lasso')) {
+      drag = null;
+      draw();
+      return true;
+    }
+    if (cancelFloat()) return true;
+    if (S.sel && !drag) {
+      S.sel = null;
+      draw();
+      return true;
+    }
+    return false;
+  }
+
+  function updateSelBar() {
+    const sel = S.sel;
+    const floating = isFloating(sel);
+    selBar.hidden = !(sel || SELECT_TOOLS.includes(S.tool));
+    selButtons.drop.hidden = !floating;
+    selButtons.cancel.hidden = !floating;
+    selButtons.delete.disabled = !sel;
+    selButtons.copy.disabled = !sel;
+    selButtons.cut.disabled = !sel;
+    selButtons.paste.disabled = !clipboard;
+    selButtons.none.disabled = !sel;
+    selBar.dataset.state = floating ? 'floating' : sel ? 'selected' : 'none';
+  }
+
+  /** The color shown at (x, y): floating pixels on top of the picture. */
+  function colorAt(x, y) {
+    if (isFloating(S.sel) && selContains(S.sel, x, y)) {
+      const c = S.sel.pixels.get(x - S.sel.x, y - S.sel.y);
+      if (c && c[3]) return c;
+    }
+    return S.bm.get(x, y);
   }
 
   function undo() {
@@ -480,6 +656,7 @@ function runEditor(bitmap, { title, hotspot }) {
   }
 
   function transform(fnBitmap, fnPoint) {
+    deselect();
     pushUndo();
     const old = S.bm;
     S.bm = fnBitmap(old);
@@ -494,6 +671,7 @@ function runEditor(bitmap, { title, hotspot }) {
     if (!r) return;
     S.anchor = r.anchor;
     if (r.w === S.bm.w && r.h === S.bm.h) return;
+    deselect();
     pushUndo();
     const out = resizeBitmapCanvas(S.bm, r.w, r.h, r.anchor);
     S.bm = out.bm;
@@ -506,12 +684,14 @@ function runEditor(bitmap, { title, hotspot }) {
   }
 
   async function clearPicture() {
+    dropFloat();
     if (isBlankBitmap(S.bm)) {
       app.status('The picture is already empty');
       return;
     }
     const ok = await confirmDialog('Clear the whole picture? Undo (Ctrl+Z) brings it back.', { title: 'Clear picture', okLabel: 'Clear', danger: true });
     if (!ok) return;
+    deselect();
     pushUndo();
     S.bm.data.fill(0);
     S.lastPaint = null;
@@ -527,6 +707,7 @@ function runEditor(bitmap, { title, hotspot }) {
     S.z = Math.max(1, Math.min(48, Math.floor(Math.min((cw - 32) / S.bm.w, (ch - 32) / S.bm.h)) || 1));
     S.ox = Math.round((cw - S.bm.w * S.z) / 2);
     S.oy = Math.round((ch - S.bm.h * S.z) / 2);
+    S.autoFit = true; // still fitted: when the view changes size (the selection strip comes or goes) fit again
     draw();
   }
 
@@ -536,6 +717,7 @@ function runEditor(bitmap, { title, hotspot }) {
     S.ox = Math.round(sx - ((sx - S.ox) * nz) / S.z);
     S.oy = Math.round(sy - ((sy - S.oy) * nz) / S.z);
     S.z = nz;
+    S.autoFit = false;
     draw();
   }
 
@@ -572,6 +754,17 @@ function runEditor(bitmap, { title, hotspot }) {
     bitmapToCanvas(bm, src);
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(src, ox, oy, iw, ih);
+    const sel = S.sel;
+    if (isFloating(sel)) {
+      // the lifted pixels, cut off at the picture's edges like they will be when dropped
+      bitmapToCanvas(sel.pixels, floatSrc);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(ox, oy, iw, ih);
+      ctx.clip();
+      ctx.drawImage(floatSrc, ox + sel.x * z, oy + sel.y * z, sel.w * z, sel.h * z);
+      ctx.restore();
+    }
     if (S.grid && z >= 6) {
       ctx.beginPath();
       for (let x = 1; x < bm.w; x++) {
@@ -626,6 +819,29 @@ function runEditor(bitmap, { title, hotspot }) {
       ctx.stroke();
       ctx.lineWidth = 1;
     }
+    if (sel) {
+      const segs = selectionOutline(sel);
+      antPath(() => {
+        for (const [x1, y1, x2, y2] of segs) {
+          ctx.moveTo(ox + (sel.x + x1) * z + 0.5, oy + (sel.y + y1) * z + 0.5);
+          ctx.lineTo(ox + (sel.x + x2) * z + 0.5, oy + (sel.y + y2) * z + 0.5);
+        }
+      });
+    }
+    if (drag && drag.kind === 'select-box') {
+      const l = Math.min(drag.start.x, drag.end.x);
+      const t = Math.min(drag.start.y, drag.end.y);
+      const r = Math.max(drag.start.x, drag.end.x) + 1;
+      const b = Math.max(drag.start.y, drag.end.y) + 1;
+      antPath(() => ctx.rect(ox + l * z + 0.5, oy + t * z + 0.5, (r - l) * z, (b - t) * z));
+    } else if (drag && drag.kind === 'select-lasso') {
+      const pts = drag.points;
+      antPath(() => {
+        pts.forEach((q, i) => ctx[i ? 'lineTo' : 'moveTo'](ox + (q.x + 0.5) * z, oy + (q.y + 0.5) * z));
+        ctx.closePath();
+      });
+    }
+    updateSelBar();
     const p = S.hover;
     if (p && bm.inside(p.x, p.y) && BRUSH_TOOLS.includes(S.tool) && !drag) {
       const o = Math.floor((S.size - 1) / 2);
@@ -637,7 +853,33 @@ function runEditor(bitmap, { title, hotspot }) {
     zoomLabel.textContent = `${z * 100}%`;
   }
 
+  /** Stroke a path as "marching ants": black under white dashes that crawl along (antPhase). */
+  function antPath(build) {
+    ctx.save();
+    ctx.beginPath();
+    build();
+    ctx.lineWidth = 1;
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#000000';
+    ctx.stroke();
+    ctx.setLineDash([4, 4]);
+    ctx.lineDashOffset = -antPhase;
+    ctx.strokeStyle = '#ffffff';
+    ctx.stroke();
+    ctx.restore();
+  }
+
   function updateStatus(p) {
+    if (drag && drag.kind === 'select-box' && drag.end) {
+      statusPos.textContent = `x ${drag.end.x}, y ${drag.end.y}`;
+      statusInfo.textContent = `select ${Math.abs(drag.end.x - drag.start.x) + 1} x ${Math.abs(drag.end.y - drag.start.y) + 1}`;
+      return;
+    }
+    if (drag && drag.kind === 'move' && S.sel) {
+      statusPos.textContent = `x ${S.sel.x}, y ${S.sel.y}`;
+      statusInfo.textContent = `moved ${S.sel.x - drag.x0}, ${S.sel.y - drag.y0}`;
+      return;
+    }
     if (drag && SHAPES.includes(drag.kind) && drag.end) {
       const a = drag.start;
       const b = drag.end;
@@ -650,13 +892,13 @@ function runEditor(bitmap, { title, hotspot }) {
       statusInfo.textContent = '';
       return;
     }
-    const c = S.bm.get(p.x, p.y);
+    const c = colorAt(p.x, p.y);
     statusPos.textContent = `x ${p.x}, y ${p.y}`;
     statusInfo.textContent = c[3] === 0 ? 'transparent' : `${rgbToHex(c)}${c[3] < 255 ? ` at ${Math.round((c[3] / 255) * 100)}%` : ''}`;
   }
 
   function pickAt(p) {
-    const c = S.bm.get(p.x, p.y);
+    const c = colorAt(p.x, p.y);
     if (c) setColor(c[3] === 0 ? [S.color[0], S.color[1], S.color[2], 0] : c);
   }
 
@@ -710,6 +952,25 @@ function runEditor(bitmap, { title, hotspot }) {
       drag = { kind: 'picker', returnTool: e.altKey ? null : S.toolBeforePick };
       return;
     }
+    if (SELECT_TOOLS.includes(tool)) {
+      if (e.button !== 0) return;
+      if (S.sel && selContains(S.sel, p.x, p.y)) {
+        // drag inside the selection: move the pixels (Ctrl-drag moves a copy)
+        const wasDirty = S.dirty;
+        const entry = liftForMove({ copy: e.ctrlKey || e.metaKey });
+        drag = { kind: 'move', start: p, x0: S.sel.x, y0: S.sel.y, entry, wasDirty };
+        changed();
+        return;
+      }
+      // outside it: put moved pixels down and start a new selection (a plain click just deselects)
+      dropFloat();
+      drag = tool === 'select' ? { kind: 'select-box', start: p, end: p } : { kind: 'select-lasso', points: [p] };
+      updateStatus(p);
+      draw();
+      return;
+    }
+    dropFloat();
+    const clip = selectionClip(S.sel);
     if (tool === 'hotspot') {
       pushUndo();
       S.hx = Math.max(0, Math.min(S.bm.w, p.x));
@@ -722,7 +983,7 @@ function runEditor(bitmap, { title, hotspot }) {
     pushUndo();
     if (tool === 'fill') {
       // Shift-click swaps that color everywhere in the picture instead of just the touching area.
-      if (fillAt(S.bm, p.x, p.y, color, { mirror: mirror(), everywhere: e.shiftKey })) {
+      if (fillAt(S.bm, p.x, p.y, color, { mirror: mirror(), everywhere: e.shiftKey, clip })) {
         changed();
         refreshPicturePalette();
       } else S.undo.pop();
@@ -730,14 +991,14 @@ function runEditor(bitmap, { title, hotspot }) {
       return;
     }
     if (tool === 'pencil' || tool === 'eraser') {
-      const plot = makePlot(S.bm, color, mirror());
+      const plot = makePlot(S.bm, color, mirror(), clip);
       if (e.shiftKey && S.lastPaint) drawLine(plot, S.lastPaint.x, S.lastPaint.y, p.x, p.y, S.size);
       else stamp(plot, p.x, p.y, S.size);
       drag = { kind: 'paint', last: p, plot };
       S.lastPaint = p;
       changed();
     } else if (SHAPES.includes(tool)) {
-      drag = { kind: tool, start: p, end: p, base: S.bm.clone(), color };
+      drag = { kind: tool, start: p, end: p, base: S.bm.clone(), color, clip };
       shapePreview(p, e.shiftKey);
     }
   });
@@ -748,7 +1009,7 @@ function runEditor(bitmap, { title, hotspot }) {
     const end = constrain ? constrainEnd(drag.start, p, drag.kind) : p;
     drag.end = end;
     S.bm.data.set(drag.base.data);
-    const plot = makePlot(S.bm, drag.color, mirror());
+    const plot = makePlot(S.bm, drag.color, mirror(), drag.clip);
     const { x: x0, y: y0 } = drag.start;
     if (drag.kind === 'line') drawLine(plot, x0, y0, end.x, end.y, S.size);
     else if (drag.kind === 'rect') drawRect(plot, x0, y0, end.x, end.y, S.size, S.filled);
@@ -761,6 +1022,30 @@ function runEditor(bitmap, { title, hotspot }) {
     const p = toPixel(e);
     if (e.pointerType === 'touch' && fingers.has(e.pointerId)) fingers.set(e.pointerId, { sx: p.sx, sy: p.sy });
     S.hover = e.pointerType === 'touch' ? null : p;
+    canvas.classList.toggle('over-sel', SELECT_TOOLS.includes(S.tool) && (drag ? drag.kind === 'move' : selContains(S.sel, p.x, p.y)));
+    if (drag && drag.kind === 'move') {
+      const nx = drag.x0 + p.x - drag.start.x;
+      const ny = drag.y0 + p.y - drag.start.y;
+      if (S.sel && (nx !== S.sel.x || ny !== S.sel.y)) {
+        S.sel = moveSelection(S.sel, nx - S.sel.x, ny - S.sel.y);
+        changed();
+      }
+      updateStatus(p);
+      return;
+    }
+    if (drag && drag.kind === 'select-box') {
+      drag.end = p;
+      updateStatus(p);
+      draw();
+      return;
+    }
+    if (drag && drag.kind === 'select-lasso') {
+      const last = drag.points[drag.points.length - 1];
+      if (p.x !== last.x || p.y !== last.y) drag.points.push(p);
+      updateStatus(p);
+      draw();
+      return;
+    }
     updateStatus(p);
     if (!drag) {
       draw();
@@ -772,10 +1057,12 @@ function runEditor(bitmap, { title, hotspot }) {
       S.z = Math.max(1, Math.min(64, Math.round((drag.z0 * m.d) / drag.d0)));
       S.ox = Math.round(m.sx - drag.ix * S.z);
       S.oy = Math.round(m.sy - drag.iy * S.z);
+      S.autoFit = false;
       draw();
     } else if (drag.kind === 'pan') {
       S.ox = Math.round(drag.ox + (e.clientX - drag.sx) * (canvas.width / (canvas.getBoundingClientRect().width || 1)));
       S.oy = Math.round(drag.oy + (e.clientY - drag.sy) * (canvas.height / (canvas.getBoundingClientRect().height || 1)));
+      S.autoFit = false;
       draw();
     } else if (drag.kind === 'picker') {
       pickAt(p);
@@ -802,6 +1089,24 @@ function runEditor(bitmap, { title, hotspot }) {
       if (drag && drag.kind === 'pinch' && fingers.size) return;
       if (!fingers.size) strokeUndoLen = -1;
     }
+    if (drag && drag.kind === 'select-box') {
+      const { start, end } = drag;
+      drag = null;
+      S.sel = start.x === end.x && start.y === end.y ? null : rectSelection(S.bm.w, S.bm.h, start.x, start.y, end.x, end.y);
+    } else if (drag && drag.kind === 'select-lasso') {
+      const pts = drag.points;
+      drag = null;
+      S.sel = pts.length < 2 ? null : lassoSelection(S.bm.w, S.bm.h, pts);
+    } else if (drag && drag.kind === 'move') {
+      const d = drag;
+      drag = null;
+      if (S.sel && S.sel.x === d.x0 && S.sel.y === d.y0 && S.undo[S.undo.length - 1] === d.entry) {
+        // a click inside without moving changes nothing
+        S.undo.pop();
+        restore({ ...d.entry, bm: d.entry.bm.clone() });
+        S.dirty = d.wasDirty;
+      }
+    }
     if (drag && drag.kind === 'picker' && drag.returnTool) setTool(drag.returnTool);
     if (drag && (drag.kind === 'paint' || SHAPES.includes(drag.kind))) refreshPicturePalette();
     if (drag && SHAPES.includes(drag.kind) && drag.end) S.lastPaint = drag.end;
@@ -821,17 +1126,26 @@ function runEditor(bitmap, { title, hotspot }) {
     zoomAt(nextZoom(e.deltaY < 0 ? 1 : -1), p.sx, p.sy);
   }, { passive: false });
 
+  let viewTop = null;
   const ro = new ResizeObserver(() => {
-    const w = Math.max(1, Math.floor(stage.clientWidth));
-    const hh = Math.max(1, Math.floor(stage.clientHeight));
-    if (canvas.width !== w || canvas.height !== hh) {
+    const w = Math.max(1, Math.floor(view.clientWidth));
+    const hh = Math.max(1, Math.floor(view.clientHeight));
+    const top = view.getBoundingClientRect().top;
+    const changed = canvas.width !== w || canvas.height !== hh;
+    if (changed) {
       canvas.width = w;
       canvas.height = hh;
     }
     if (!S.fitted) {
       S.fitted = true;
       fit();
-    } else draw();
+    } else if (changed && S.autoFit) fit();
+    else {
+      // zoomed or panned by hand: keep the picture where it is on screen when the strip above it comes or goes
+      if (viewTop !== null && top !== viewTop) S.oy -= Math.round((top - viewTop) * (canvas.height / (view.getBoundingClientRect().height || 1)));
+      draw();
+    }
+    viewTop = top;
   });
 
   // ---- keyboard (only while this dialog is the top one)
@@ -851,6 +1165,11 @@ function runEditor(bitmap, { title, hotspot }) {
     if (isTypingTarget(e.target)) return;
     const k = e.key.toLowerCase();
     const mod = e.ctrlKey || e.metaKey;
+    if (selectionKey(e, k, mod)) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
     if (mod && k === 'z' && !e.shiftKey) undo();
     else if (mod && (k === 'y' || (k === 'z' && e.shiftKey))) redo();
     else if (mod && (e.key === "'" || e.code === 'Quote')) setGrid(!S.grid);
@@ -865,6 +1184,33 @@ function runEditor(bitmap, { title, hotspot }) {
     e.preventDefault();
     e.stopPropagation();
   };
+  // Selection keys. Returns true when the key was used.
+  const ARROWS = { arrowleft: [-1, 0], arrowright: [1, 0], arrowup: [0, -1], arrowdown: [0, 1] };
+  function selectionKey(e, k, mod) {
+    if (drag && drag.kind !== 'pan') return false;
+    if (mod && !e.altKey && !e.shiftKey) {
+      if (k === 'a') selectAllSel();
+      else if (k === 'd') deselect();
+      else if (k === 'c' && S.sel) copySel();
+      else if (k === 'x' && S.sel) cutSel();
+      else if (k === 'v' && clipboard) pasteSel();
+      else return false;
+      return true;
+    }
+    if (mod || e.altKey) return false;
+    if (e.key === 'Enter') return dropFloat();
+    if ((e.key === 'Delete' || e.key === 'Backspace') && S.sel) {
+      deleteSel();
+      return true;
+    }
+    if (ARROWS[k] && S.sel) {
+      const n = e.shiftKey ? 10 : 1;
+      nudge(ARROWS[k][0] * n, ARROWS[k][1] * n);
+      return true;
+    }
+    return false;
+  }
+
   const onKeyUp = (e) => {
     if (e.code === 'Space') {
       S.space = false;
@@ -895,6 +1241,7 @@ function runEditor(bitmap, { title, hotspot }) {
       content: root,
       // Escape with unsaved changes asks first instead of silently throwing the drawing away.
       ignoreEscape: () => {
+        if (escapeSelection()) return true;
         if (!S.dirty) return false;
         confirmDiscard().then((ok) => ok && api.close(null));
         return true;
@@ -905,12 +1252,13 @@ function runEditor(bitmap, { title, hotspot }) {
           label: 'Save picture',
           primary: true,
           id: 'save',
-          onClick: () => ({ data: bitmapToDataUrl(S.bm), w: S.bm.w, h: S.bm.h, ...(hasHot ? { hx: S.hx, hy: S.hy } : {}) }),
+          onClick: () => ({ data: bitmapToDataUrl(flatten(S.bm, S.sel)), w: S.bm.w, h: S.bm.h, ...(hasHot ? { hx: S.hx, hy: S.hy } : {}) }),
         },
       ],
       onClose: (v) => {
         ro.disconnect();
         clearTimeout(pictureTimer);
+        clearInterval(antTimer);
         document.removeEventListener('keydown', onKey, true);
         document.removeEventListener('keyup', onKeyUp, true);
         resolve(v && v.data ? v : null);
@@ -918,7 +1266,13 @@ function runEditor(bitmap, { title, hotspot }) {
     });
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('keyup', onKeyUp, true);
-    ro.observe(stage);
+    // the marching ants crawl only while there is a selection on screen
+    antTimer = setInterval(() => {
+      if (!S.sel && !(drag && drag.kind && drag.kind.startsWith('select'))) return;
+      antPhase = (antPhase + 1) % 8;
+      draw();
+    }, 150);
+    ro.observe(view);
     setTool('pencil');
     setSize(1);
     renderPalette();

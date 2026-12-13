@@ -157,3 +157,29 @@
 .ev-swatch { width: 24px; height: 24px; padding: 0; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
 .ev-swatch.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--panel) inset; }
 .ev-swatches input[type='color'] { width: 34px; height: 26px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: transparent; cursor: pointer; }
+
+/* ---------------------------------------------------------------- event templates */
+.tpl-form { max-height: min(70vh, 640px); overflow: auto; padding-right: 2px; }
+.tpl-roles { display: flex; flex-direction: column; gap: 8px; }
+.tpl-role { display: flex; flex-direction: column; gap: 5px; padding: 8px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--bg-2); }
+.tpl-role-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tpl-role-type { color: var(--text-2); font-size: 12px; }
+.tpl-role-pick { display: flex; gap: 6px; flex-wrap: wrap; }
+.tpl-role-pick > * { flex: 1 1 180px; }
+.tpl-role-info { display: flex; flex-direction: column; gap: 2px; }
+.tpl-warn { color: var(--warn, #e6a23c); }
+.tpl-pickrow { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.tpl-pickrow > span { flex: 0 0 40%; color: var(--text-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
+.tpl-list { margin: 0; padding-left: 18px; color: var(--text-2); font-size: 12px; }
+.tpl-desc { color: var(--text-2); }
+.tpl-rows summary { cursor: pointer; color: var(--text-2); font-size: 12px; padding: 4px 0; }
+.tpl-pre { margin: 4px 0 0; padding: 8px; max-height: 240px; overflow: auto; background: var(--bg-2); border: 1px solid var(--line-soft); border-radius: var(--radius); font-family: var(--mono); font-size: 11.5px; line-height: 1.45; white-space: pre-wrap; }
+.tpl-lib { display: flex; flex-direction: column; gap: 10px; }
+.tpl-lib-top { flex-wrap: wrap; }
+.tpl-lib-list { display: flex; flex-direction: column; gap: 8px; max-height: min(65vh, 560px); overflow: auto; }
+.tpl-lib-item { display: flex; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--bg-2); }
+.tpl-lib-head { display: flex; align-items: center; gap: 8px; }
+.tpl-lib-name { font-size: 13.5px; }
+.tpl-lib-desc { color: var(--text-2); white-space: pre-wrap; }
+.tpl-lib-actions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 2px; }
+.touch .tpl-lib-actions .btn { min-height: 36px; }

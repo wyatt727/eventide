@@ -57,6 +57,7 @@ html.touch .pxe-swatch { min-height: 26px; }
 html.touch .pxe-anchor { grid-template-columns: repeat(3, 44px); grid-template-rows: repeat(3, 44px); }
 html.touch .pxe-pal-tools .btn, html.touch .pxe-pal-select { min-height: 40px; }
 html.touch .pxe-options .field-bool { min-height: 36px; }
+html.touch .pxe-selbar .btn { min-height: 40px; padding: 4px 10px; }
 html.touch .spr-tile { padding: 6px; }
 html.touch .lib-place { display: inline-flex; }
 html.touch .props-link { display: inline-flex; align-items: center; min-height: 40px; }

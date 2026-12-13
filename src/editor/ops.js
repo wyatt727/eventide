@@ -142,7 +142,7 @@ export function copyDefinition(def, name) {
 // ---------------------------------------------------------------- placeholder picture for new Actives
 
 /** An original 32x32 starter picture (a lantern-ish blob with eyes) so a new Active is visible right away. */
-function placeholderPicture() {
+export function placeholderPicture() {
   if (typeof document === 'undefined') return null;
   const c = document.createElement('canvas');
   c.width = 32;

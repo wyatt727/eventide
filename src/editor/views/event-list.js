@@ -153,7 +153,8 @@ app.registerView({
       h('span', { class: 'evg-gname', title: 'Double-click to rename', ondblclick: () => ops.flowRenameGroup(g.id) }, g.name),
       h('span', { class: 'badge' }, `${n} event${n === 1 ? '' : 's'}`),
       g.active === false ? h('span', { class: 'badge evg-inactive' }, 'inactive') : null,
-      h('button', { class: 'btn small evg-gadd', type: 'button', title: 'New event in this group', onclick: () => ops.flowNewEvent({ intoGroupId: g.id }) }, icon('plus', 12), 'event'));
+      h('button', { class: 'btn small evg-gadd', type: 'button', title: 'New event in this group', onclick: () => ops.flowNewEvent({ intoGroupId: g.id }) }, icon('plus', 12), 'event'),
+      h('button', { class: 'btn small evg-gadd evg-gtpl', type: 'button', title: 'Save this group as a template (reuse it in other projects)', dataset: { action: 'save-template' }, onclick: () => app.call('saveTemplate', [g.id]) }, icon('template', 12), 'template'));
       row.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         showMenu(itemMenu(g), { x: e.clientX, y: e.clientY });

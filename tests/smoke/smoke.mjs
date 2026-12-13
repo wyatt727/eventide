@@ -373,8 +373,9 @@ async function main() {
       document.querySelector('.help-dlg [data-topic="about"]').click();
       return document.querySelector('.help-dlg .help-body').innerText;
     });
-    check('About says 1.2', /Eventide 1\.2/.test(aboutText), aboutText.slice(0, 40));
-    check('What\'s new lists the 1.2 changes first', newsText.indexOf('What\'s new in 1.2') === 0 && /Keep proportions/.test(newsText) && /canvas size/i.test(newsText), newsText.slice(0, 40));
+    check('About says 1.3', /Eventide 1\.3/.test(aboutText), aboutText.slice(0, 40));
+    check('What\'s new lists the 1.3 changes first', newsText.indexOf('What\'s new in 1.3') === 0 && /Event templates/.test(newsText) && /Box select/.test(newsText) && /Lasso/.test(newsText), newsText.slice(0, 40));
+    check('What\'s new still lists the 1.2 changes', /What's new in 1\.2/.test(newsText) && /Keep proportions/.test(newsText) && /canvas size/i.test(newsText));
     await np.keyboard.press('Escape');
     await np.waitForFunction(() => !document.querySelector('.help-dlg'), null, { timeout: 3000 }).catch(() => {});
 
@@ -623,6 +624,252 @@ async function main() {
     });
     check('the bigger canvas is saved', px2.id && px2.w === 24 && px2.h === 16, JSON.stringify(px2));
     await rp.close();
+
+    // ---------------------------------------------------------------- 1.3: event templates
+    const tp = await ctx.newPage();
+    watch(tp, 'v1.3 templates');
+    await tp.goto(process.env.EVENTIDE_URL || `${base}/eventide/`);
+    await tp.waitForFunction(() => window.__eventideReady === true, null, { timeout: 15000 });
+    await tp.waitForSelector('.start-dlg [data-start="new"]', { timeout: 5000 });
+    await tp.click('.start-dlg [data-start="new"]');
+    await tp.waitForFunction(() => window.Eventide.app.project && !document.querySelector('.start-dlg'), null, { timeout: 10000 });
+    await tp.evaluate(() => window.Eventide.app.setView('events'));
+    await tp.waitForTimeout(150);
+    const libStart = await tp.evaluate(() => window.__eventideTemplates.library().list().map((t) => t.name));
+    check('the template library starts with the 8-direction example', libStart.includes('Custom 8-direction movement (static object)'), libStart.join(' | '));
+    // Templates button on the event editor toolbar -> Insert template...
+    await tp.click('.view-toolbar [data-action="templates"]');
+    await tp.waitForSelector('.menu[role="menu"]', { timeout: 3000 });
+    const menuText = await tp.evaluate(() => [...document.querySelectorAll('.menu[role="menu"]')].map((m) => m.innerText).join(' | '));
+    check('the Templates menu offers insert, save and the library', /Insert template/.test(menuText) && /Save (selected rows )?as template/.test(menuText) && /Template library/.test(menuText), menuText.slice(0, 120));
+    await tp.click('.menu .menu-item:has(.menu-label:text-is("Insert template..."))');
+    await tp.waitForSelector('.choose-item', { timeout: 3000 });
+    await tp.evaluate(() => [...document.querySelectorAll('.choose-item')].find((el) => /8-direction/.test(el.textContent)).click());
+    await tp.waitForSelector('.tpl-insert-dlg select[data-role="r1"]', { timeout: 3000 });
+    const roleDefault = await tp.$eval('.tpl-insert-dlg select[data-role="r1"]', (el) => el.value);
+    check('a new project has no Player, so the role makes a new static Active', roleDefault === '__new__', roleDefault);
+    const before13 = await tp.evaluate(() => ({ events: window.Eventide.app.frame.events.length, objects: Object.keys(window.Eventide.app.project.objects).length }));
+    await tp.click('.tpl-insert-dlg [data-id="insert"]');
+    await tp.waitForFunction(() => !document.querySelector('.tpl-insert-dlg'), null, { timeout: 3000 });
+    await tp.waitForTimeout(150);
+    const ins = await tp.evaluate(() => {
+      const { app } = window.Eventide;
+      const g = app.frame.events.find((e) => e.type === 'group');
+      const player = Object.values(app.project.objects).find((o) => o.name === 'Player');
+      const inst = player && app.frame.layers.flatMap((l) => l.instances || []).concat(app.frame.instances || []).filter((i) => i && i.objectId === player.id).length;
+      return {
+        group: g && g.name, rows: g && g.events.length, kinds: g && g.events.map((e) => e.type).join(','),
+        player: !!player, type: player && player.type, speed: player && player.valueNames && player.valueNames.A, inst,
+        events: app.frame.events.length, objects: Object.keys(app.project.objects).length, view: app.view,
+      };
+    });
+    check('insert adds one group of editable rows and makes the Player', ins.group === 'Custom 8-direction movement' && ins.rows >= 9 && ins.player && ins.type === 'active' && ins.speed === 'Speed' && ins.events === before13.events + 1 && ins.objects === before13.objects + 1, JSON.stringify(ins));
+    const gridGroup = await tp.evaluate(() => !!document.querySelector('.evg-gtpl[data-action="save-template"]'));
+    check('the group header has a template button', gridGroup);
+    await tp.evaluate(() => window.Eventide.app.undo());
+    await tp.waitForTimeout(80);
+    const undone = await tp.evaluate(() => ({ events: window.Eventide.app.frame.events.length, objects: Object.keys(window.Eventide.app.project.objects).length }));
+    await tp.evaluate(() => window.Eventide.app.redo());
+    await tp.waitForTimeout(80);
+    const redone = await tp.evaluate(() => ({ events: window.Eventide.app.frame.events.length, objects: Object.keys(window.Eventide.app.project.objects).length }));
+    check('one undo takes the whole insert back (rows and the new object); redo brings it back', undone.events === before13.events && undone.objects === before13.objects && redone.events === before13.events + 1 && redone.objects === before13.objects + 1, JSON.stringify({ before13, undone, redone }));
+    // the inserted rows run: hold the right arrow and the Player moves right
+    await tp.keyboard.press('F7');
+    await tp.waitForSelector('.preview-dlg[data-running="1"]', { timeout: 10000 });
+    await tp.waitForTimeout(200);
+    const px0 = await tp.evaluate(() => { const i = window.__eventidePlayer.rt.instances.find((x) => x.def.name === 'Player'); return i ? i.x : null; });
+    await tp.evaluate(() => window.__eventidePlayer.rt.input.keyDown('ArrowRight'));
+    await tp.waitForTimeout(400);
+    const pv13 = await tp.evaluate(() => {
+      const rt = window.__eventidePlayer.rt;
+      rt.input.keyUp && rt.input.keyUp('ArrowRight');
+      const i = rt.instances.find((x) => x.def.name === 'Player');
+      return { x: i ? i.x : null, dir: i ? i.dir : null, errors: window.__eventidePlayer.logs.filter((l) => (l.level || l[0]) === 'error').length };
+    });
+    check('the inserted movement runs: the right arrow moves the Player right', px0 !== null && pv13.x > px0 + 10 && pv13.errors === 0, JSON.stringify({ px0, ...pv13 }));
+    await tp.evaluate(() => window.Eventide.app.call('closePreview'));
+    await tp.waitForTimeout(100);
+    // save the group again from its header button, under a new name and role name
+    await tp.click('.evg-gtpl[data-action="save-template"]');
+    await tp.waitForSelector('.tpl-save-dlg [data-id="name"]', { timeout: 3000 });
+    await tp.fill('.tpl-save-dlg [data-id="name"]', 'Smoke movement');
+    await tp.fill('.tpl-save-dlg [data-id="description"]', 'Saved by the smoke check');
+    await tp.fill('.tpl-save-dlg input[data-role="r1"]', 'Hero');
+    await tp.click('.tpl-save-dlg .dlg-foot [data-id="save"]');
+    await tp.waitForFunction(() => !document.querySelector('.tpl-save-dlg'), null, { timeout: 3000 });
+    const saved = await tp.evaluate(() => {
+      const t = window.__eventideTemplates.library().findByName('Smoke movement');
+      return t && { roles: t.roles.map((r) => `${r.name}:${r.type}:${r.values.map((v) => `${v.letter}=${v.name}`).join('/')}`), desc: t.description, uses: /X\(\\"Hero\\"\)/.test(JSON.stringify(t.events)) };
+    });
+    check('Save as template from the group header keeps roles, values and the description', saved && saved.roles[0] === 'Hero:active:A=Speed' && saved.desc === 'Saved by the smoke check' && saved.uses, JSON.stringify(saved));
+    await tp.evaluate(() => window.__eventideTemplates.manager());
+    await tp.waitForSelector('.tpl-manager-dlg .tpl-lib-item', { timeout: 3000 });
+    const mgr = await tp.$$eval('.tpl-manager-dlg .tpl-lib-item', (els) => els.map((e) => e.innerText.split('\n')[0]));
+    check('the template library lists both templates', mgr.length >= 2 && mgr.some((t) => /Smoke movement/.test(t)) && mgr.some((t) => /8-direction/.test(t)), mgr.join(' | '));
+    await tp.keyboard.press('Escape');
+    await tp.waitForTimeout(80);
+    await tp.close();
+
+    // ---------------------------------------------------------------- 1.3: pixel editor Box select and Lasso
+    const sp = await ctx.newPage();
+    watch(sp, 'v1.3 pixel select');
+    await sp.goto(process.env.EVENTIDE_URL || `${base}/eventide/`);
+    await sp.waitForFunction(() => window.__eventideReady === true, null, { timeout: 15000 });
+    await sp.waitForSelector('.start-dlg [data-start="new"]', { timeout: 5000 });
+    await sp.click('.start-dlg [data-start="new"]');
+    await sp.waitForFunction(() => window.Eventide.app.project && !document.querySelector('.start-dlg'), null, { timeout: 10000 });
+    await sp.evaluate(() => { window.__smokeSel1 = window.Eventide.app.call('newImage', { w: 16, h: 16, name: 'Smoke select' }); });
+    await sp.waitForSelector('.pxe-dlg canvas', { timeout: 5000 });
+    await sp.waitForTimeout(150);
+    // screen point of a picture pixel (the editor fits a 16 x 16 picture the same way every time)
+    const at = (px, py) => sp.evaluate(([x, y]) => {
+      const c = document.querySelector('.pxe-dlg .pxe-canvas');
+      const r = c.getBoundingClientRect();
+      const z = Math.max(1, Math.min(48, Math.floor(Math.min((c.width - 32) / 16, (c.height - 32) / 16)) || 1));
+      const ox = Math.round((c.width - 16 * z) / 2);
+      const oy = Math.round((c.height - 16 * z) / 2);
+      const k = r.width / c.width;
+      return { x: r.x + (ox + (x + 0.5) * z) * k, y: r.y + (oy + (y + 0.5) * z) * k };
+    }, [px, py]);
+    const colorAt = async (px, py) => {
+      const q = await at(px, py);
+      await sp.mouse.move(q.x, q.y);
+      return sp.$eval('.pxe-dlg .pxe-info', (el) => el.textContent);
+    };
+    const dragPx = async (a, b) => {
+      const p0 = await at(...a);
+      const p1 = await at(...b);
+      await sp.mouse.move(p0.x, p0.y);
+      await sp.mouse.down();
+      await sp.mouse.move((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, { steps: 3 });
+      await sp.mouse.move(p1.x, p1.y, { steps: 3 });
+      await sp.mouse.up();
+      await sp.waitForTimeout(30);
+    };
+    const selState = () => sp.$eval('.pxe-selbar', (el) => (el.hidden ? 'hidden' : el.dataset.state));
+    // a filled 4 x 4 black square at (2, 2)-(5, 5)
+    await sp.keyboard.press('r');
+    await sp.evaluate(() => [...document.querySelectorAll('.pxe-options label')].find((l) => /Filled shapes/.test(l.innerText)).querySelector('input').click());
+    await dragPx([2, 2], [5, 5]);
+    check('pixel select: a filled square to move', (await colorAt(3, 3)) === '#000000' && (await colorAt(6, 6)) === 'transparent');
+    const barBefore = await selState();
+    await sp.keyboard.press('m');
+    const boxOn = await sp.$eval('.pxe-tool[data-tool="select"]', (b) => b.classList.contains('on'));
+    check('M picks Box select and shows the selection buttons', boxOn && barBefore === 'hidden' && (await selState()) === 'none', `${boxOn} ${barBefore}`);
+    await dragPx([1, 1], [6, 6]);
+    const selBox = await selState();
+    await sp.waitForTimeout(350);
+    check('dragging a box makes a selection (marching ants)', selBox === 'selected', selBox);
+    await dragPx([3, 3], [8, 8]);
+    const moved1 = { state: await selState(), dest: await colorAt(9, 9), hole: await colorAt(2, 2), drop: await sp.$eval('.pxe-sel-btn[data-action="drop"]', (b) => !b.hidden) };
+    check('dragging inside lifts the pixels and moves them, leaving transparency', moved1.state === 'floating' && moved1.dest === '#000000' && moved1.hole === 'transparent' && moved1.drop, JSON.stringify(moved1));
+    await sp.keyboard.press('Escape');
+    await sp.waitForTimeout(50);
+    const cancelled = { state: await selState(), back: await colorAt(2, 2), gone: await colorAt(9, 9), open: await sp.evaluate(() => !!document.querySelector('.pxe-dlg')) };
+    check('Esc puts the moved pixels back (and keeps the editor open)', cancelled.state === 'selected' && cancelled.back === '#000000' && cancelled.gone === 'transparent' && cancelled.open, JSON.stringify(cancelled));
+    await dragPx([3, 3], [8, 8]);
+    await sp.keyboard.press('Enter');
+    await sp.waitForTimeout(30);
+    const dropped = { state: await selState(), dest: await colorAt(9, 9), hole: await colorAt(2, 2), open: await sp.evaluate(() => !!document.querySelector('.pxe-dlg')) };
+    check('Enter drops the pixels where they are', dropped.state === 'selected' && dropped.dest === '#000000' && dropped.hole === 'transparent' && dropped.open, JSON.stringify(dropped));
+    await sp.keyboard.press('Control+z');
+    await sp.waitForTimeout(30);
+    const undoMove = { back: await colorAt(2, 2), gone: await colorAt(9, 9) };
+    await sp.keyboard.press('Control+y');
+    await sp.waitForTimeout(30);
+    const redoMove = { dest: await colorAt(9, 9), hole: await colorAt(2, 2) };
+    check('the move is one undo step (undo and redo)', undoMove.back === '#000000' && undoMove.gone === 'transparent' && redoMove.dest === '#000000' && redoMove.hole === 'transparent', JSON.stringify({ undoMove, redoMove }));
+    // the redo left the pixels floating at the moved spot: arrows nudge them
+    // the square sits at (7, 7)-(10, 10)
+    await sp.keyboard.press('ArrowLeft');
+    await sp.waitForTimeout(30);
+    const nudged1 = { left: await colorAt(6, 8), right: await colorAt(10, 8) };
+    await sp.keyboard.press('Shift+ArrowUp');
+    await sp.waitForTimeout(30);
+    const nudged10 = { top: await colorAt(6, 0), old: await colorAt(6, 8) };
+    await sp.keyboard.press('Control+z');
+    await sp.keyboard.press('Control+z');
+    await sp.waitForTimeout(30);
+    const unNudged = { home: await colorAt(10, 10), top: await colorAt(6, 0) };
+    check('arrow keys nudge by 1, Shift+arrow by 10 (each one undo step)', nudged1.left === '#000000' && nudged1.right === 'transparent' && nudged10.top === '#000000' && nudged10.old === 'transparent' && unNudged.home === '#000000' && unNudged.top === 'transparent', JSON.stringify({ nudged1, nudged10, unNudged }));
+    await sp.keyboard.press('Enter');
+    // copy, delete, paste
+    await sp.keyboard.press('Control+c');
+    await sp.keyboard.press('Delete');
+    await sp.waitForTimeout(30);
+    const deleted = await colorAt(9, 9);
+    await sp.keyboard.press('Control+v');
+    await sp.waitForTimeout(30);
+    const pasted = { state: await selState(), px: await colorAt(9, 9) };
+    await sp.keyboard.press('Enter');
+    check('Ctrl+C, Delete and Ctrl+V: clear the pixels, paste them back', deleted === 'transparent' && pasted.state === 'floating' && pasted.px === '#000000', JSON.stringify({ deleted, pasted }));
+    // drawing stays inside the selection
+    await sp.keyboard.press('Control+a');
+    await sp.keyboard.press('Control+d');
+    await sp.keyboard.press('m');
+    await dragPx([0, 0], [3, 3]);
+    await sp.keyboard.press('b');
+    await dragPx([0, 1], [12, 1]);
+    const clipped = { in: await colorAt(2, 1), out: await colorAt(6, 1), state: await selState() };
+    check('the pencil only draws inside the selection', clipped.in === '#000000' && clipped.out === 'transparent' && clipped.state === 'selected', JSON.stringify(clipped));
+    // lasso
+    await sp.keyboard.press('q');
+    const lassoOn = await sp.$eval('.pxe-tool[data-tool="lasso"]', (b) => b.classList.contains('on'));
+    const l0 = await at(7, 6);
+    const l1 = await at(12, 6);
+    const l2 = await at(12, 12);
+    const l3 = await at(7, 12);
+    await sp.mouse.move(l0.x, l0.y);
+    await sp.mouse.down();
+    for (const q of [l1, l2, l3]) await sp.mouse.move(q.x, q.y, { steps: 4 });
+    await sp.mouse.up();
+    await sp.waitForTimeout(30);
+    const lassoSel = await selState();
+    await dragPx([9, 9], [9, 4]);
+    const lassoMoved = { state: await selState(), top: await colorAt(8, 4), hole: await colorAt(8, 10) };
+    check('Q picks the Lasso; a drawn outline selects, and the pixels inside move', lassoOn && lassoSel === 'selected' && lassoMoved.state === 'floating' && lassoMoved.top === '#000000' && lassoMoved.hole === 'transparent', JSON.stringify({ lassoOn, lassoSel, lassoMoved }));
+    await sp.keyboard.press('Control+c');
+    // Save drops the floating pixels into the picture
+    await sp.click('.pxe-dlg .dlg-foot .btn.primary');
+    await sp.waitForFunction(() => !document.querySelector('.pxe-dlg'), null, { timeout: 3000 });
+    const readPic = (handle) => sp.evaluate(async (h) => {
+      const id = await window[h];
+      const meta = id && window.Eventide.app.project.assets.images[id];
+      if (!meta) return null;
+      const img = new Image();
+      img.src = meta.data;
+      await img.decode();
+      const c = document.createElement('canvas');
+      c.width = img.width;
+      c.height = img.height;
+      const g = c.getContext('2d');
+      g.drawImage(img, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data;
+      const rows = [];
+      for (let y = 0; y < c.height; y++) {
+        let r = '';
+        for (let x = 0; x < c.width; x++) r += d[(y * c.width + x) * 4 + 3] ? '#' : '.';
+        rows.push(r);
+      }
+      return rows;
+    }, handle);
+    const pic1 = await readPic('__smokeSel1');
+    check('Save keeps the moved pixels where they were dropped', pic1 && pic1[4][8] === '#' && pic1[10][8] === '.' && pic1[1].slice(0, 4) === '####', pic1 ? pic1.join('/') : 'not saved');
+    // paste into another picture (another frame)
+    await sp.evaluate(() => { window.__smokeSel2 = window.Eventide.app.call('newImage', { w: 16, h: 16, name: 'Smoke select 2' }); });
+    await sp.waitForSelector('.pxe-dlg canvas', { timeout: 5000 });
+    await sp.waitForTimeout(150);
+    const pasteOk = await sp.$eval('.pxe-sel-btn[data-action="paste"]', (b) => !b.disabled);
+    await sp.keyboard.press('Control+v');
+    await sp.waitForTimeout(30);
+    const pasted2 = { state: await selState(), tool: await sp.$eval('.pxe-tool[data-tool="select"]', (b) => b.classList.contains('on')) };
+    await sp.click('.pxe-sel-btn[data-action="drop"]');
+    await sp.click('.pxe-dlg .dlg-foot .btn.primary');
+    await sp.waitForFunction(() => !document.querySelector('.pxe-dlg'), null, { timeout: 3000 });
+    const pic2 = await readPic('__smokeSel2');
+    const n2 = pic2 ? pic2.join('').split('').filter((ch) => ch === '#').length : 0;
+    check('Ctrl+V pastes into another picture (across frames), and Drop puts it down', pasteOk && pasted2.state === 'floating' && pasted2.tool && n2 >= 10 && pic2[4][8] === '#', JSON.stringify({ pasteOk, pasted2, n2 }));
+    await sp.close();
 
     const errs = consoleErrors.filter(Boolean);
     check('no console errors or failed requests', errs.length === 0, errs.slice(0, 5).join(' | '));
