@@ -2,6 +2,15 @@
 // (tests/whatsnew.test.mjs checks that the two agree).
 export const WHATS_NEW = [
   {
+    version: '1.6.1',
+    items: [
+      'Ask AI: pick the model and how hard it thinks (Effort) right in the box, next to Key. The lists come from the server, so a new model shows up without an update, and your pick is remembered in this browser.',
+      'Every answer says which model and effort answered and how long it took, so models are easy to compare side by side. The server log keeps the model and effort of each request too.',
+      'Only the models and efforts the server allows can be picked; anything else falls back to the server\'s default. A request counts as one toward the daily limit, whichever model you pick.',
+      'Fixed: the box\'s Stop button now shows only while a request is running, and Make rows hides while it does.',
+    ],
+  },
+  {
     version: '1.6',
     items: [
       'Ask AI: a small box in the event editor turns a plain-English request, such as "when the player touches a coin, destroy the coin and add 1 to score", into event rows. Press Ask AI in the event toolbar to open it; it stays closed until you do, and it works on phones too.',

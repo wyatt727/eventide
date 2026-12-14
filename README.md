@@ -57,6 +57,7 @@ Press **Ask AI** in the event editor's toolbar, describe what should happen ("wh
 - Added rows are ordinary rows. It works in frame events and object events (Self), with For each, object groups and event groups.
 - Eventide checks every row against its own registry before you see it. Mistakes are refused with a plain reason, and the AI gets one more try with the problems listed.
 - Only names are sent (objects, value names, groups, globals, frames, sounds and the rows being edited), never pictures, sounds or positions.
+- **Model** and **Effort** in the box pick which model answers and how long it thinks, from lists the server allows (its `config.json`), remembered per browser. Each answer says which model and effort answered and how long it took.
 - It needs a small server next to the site that runs the Claude CLI, an access key (kept in the browser; the server stores only its hash) and has a daily limit. `docs/AGENT-BOX.md` covers the server, the key, the limits, changing the model and turning it off. `docs/AGENT-REFERENCE.md` is the reference the model works from, generated from the registry (`npm run agent-doc`) and checked by a test.
 
 ## Source layout

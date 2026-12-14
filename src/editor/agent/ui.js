@@ -1,7 +1,8 @@
 // The agent box: a small panel above the event rows (hidden until "Ask AI" in the event toolbar is pressed)
 // where a plain-English request becomes event rows. The rows are checked by core.js, shown as an ordinary-looking
 // preview, and only land in the project when the person presses Accept or Edit, as one undo step. Accepted
-// rows are plain rows: nothing marks them as made by the agent.
+// rows are plain rows: nothing marks them as made by the agent. The Model and Effort pickers fill themselves from the
+// server's GET /agent/status (its config allowlists), so adding a model is a config change, not a rebuild.
 import '../styles/agent.css';
 import { app } from '../app.js';
 import { h, clear } from '../dom.js';
@@ -13,9 +14,11 @@ import { targetIcon } from '../events/columns.js';
 import * as ops from '../events/ops.js';
 import { sheetOwner } from '../events/sheet.js';
 import { projectSlice, applyAdditions, describeAdditions, eventCount, LIMITS } from './core.js';
-import { askAgent, getKey, setKey, checkKey } from './client.js';
+import { askAgent, getKey, setKey, checkKey, getChoice, setChoice } from './client.js';
 
 const EXAMPLE = 'When the player touches a coin, destroy the coin and add 1 to score';
+const EFFORT_NAMES = { none: 'No thinking', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
+const effortName = (e) => EFFORT_NAMES[e] || e;
 
 const state = {
   open: false,
@@ -27,6 +30,8 @@ const state = {
   preview: null, // { result, sheetKey, request, calls }
   accepted: null, // { entry, label, ids, sheetKey }
   abort: null,
+  options: null, // { models: [{ id, label }], efforts: [...], defaultModel, defaultEffort } from the server
+  optionsLoading: false,
 };
 
 let box = null;
@@ -45,6 +50,28 @@ function setStatus(text, kind = '') {
     parts.status.textContent = text;
     parts.status.dataset.kind = kind;
   }
+}
+
+/** "Answered by Opus 5.5 at high effort in 12.3 s" (a retry adds "+ 6.0 s"). */
+function answeredText(calls) {
+  const groups = [];
+  for (const c of calls) {
+    if (!c.model && typeof c.seconds !== 'number') continue;
+    const how = !c.effort ? '' : c.effort === 'none' ? ' with no thinking' : ` at ${effortName(c.effort).toLowerCase()} effort`;
+    const who = `${c.modelLabel || c.model || 'the server'}${how}`;
+    const t = typeof c.seconds === 'number' ? `${c.seconds} s` : '';
+    const g = groups.find((x) => x.who === who);
+    if (g) {
+      if (t) g.times.push(t);
+    } else groups.push({ who, times: t ? [t] : [] });
+  }
+  if (!groups.length) return '';
+  return `Answered by ${groups.map((g) => `${g.who}${g.times.length ? ` in ${g.times.join(' + ')}` : ''}`).join('; then ')}`;
+}
+
+function answeredEl(calls, tag = 'span') {
+  const t = answeredText(calls || []);
+  return t ? h(tag, { class: 'agent-answered' }, t) : null;
 }
 
 function usageText(calls) {
@@ -75,6 +102,12 @@ function build() {
     onclick: () => { state.keyOpen = !state.keyOpen; render(); },
   }, icon('lock', 13), 'Key');
   parts.close = h('button', { class: 'icon-btn', type: 'button', title: 'Hide the agent box', 'aria-label': 'Hide the agent box', onclick: () => toggle(false) }, icon('x', 14));
+  const savePick = () => setChoice({ model: parts.model.value, effort: parts.effort.value });
+  parts.model = h('select', { class: 'input agent-select', 'aria-label': 'Model', dataset: { action: 'agent-model' }, onchange: savePick });
+  parts.effort = h('select', { class: 'input agent-select', 'aria-label': 'Thinking effort', dataset: { action: 'agent-effort' }, onchange: savePick });
+  parts.pick = h('span', { class: 'agent-pick', hidden: true, title: 'Which model answers and how hard it thinks. Remembered in this browser.' },
+    h('label', null, h('span', null, 'Model'), parts.model),
+    h('label', null, h('span', null, 'Effort'), parts.effort));
   parts.status = h('span', { class: 'agent-status', role: 'status', 'aria-live': 'polite' });
   parts.keyPanel = h('div', { class: 'agent-keypanel' });
   parts.preview = h('div', { class: 'agent-preview' });
@@ -85,14 +118,57 @@ function build() {
       h('button', { class: 'icon-btn', type: 'button', title: 'How the box works', 'aria-label': 'How the box works', onclick: () => app.call('openHelp', 'agentBox') }, icon('help', 14)),
       parts.close),
     h('div', { class: 'agent-ask' }, parts.input,
-      h('div', { class: 'agent-actions' }, parts.go, parts.stop, parts.keyBtn, parts.status)),
+      h('div', { class: 'agent-actions' }, parts.go, parts.stop, parts.keyBtn, parts.pick, parts.status)),
     parts.keyPanel,
     parts.preview);
   window.__eventideAgent = {
     open: () => toggle(true),
     isOpen: () => state.open,
-    state: () => ({ open: state.open, busy: state.busy, status: state.status, preview: !!state.preview, accepted: !!state.accepted, errors: state.preview ? state.preview.result.errors : [] }),
+    state: () => ({ open: state.open, busy: state.busy, status: state.status, preview: !!state.preview, accepted: !!state.accepted, errors: state.preview ? state.preview.result.errors : [], options: state.options }),
   };
+}
+
+// ---------------------------------------------------------------- the Model and Effort pickers
+function setOptions(s) {
+  const ok = s && Array.isArray(s.models) && s.models.length && Array.isArray(s.efforts) && s.efforts.length;
+  state.options = ok ? { models: s.models, efforts: s.efforts, defaultModel: s.defaultModel, defaultEffort: s.defaultEffort } : null;
+  renderPick();
+}
+
+/** Ask the server which models and efforts it allows (needs the key; quietly keeps the pickers hidden if it fails). */
+async function fetchOptions() {
+  if (state.optionsLoading || !getKey()) return;
+  state.optionsLoading = true;
+  try {
+    setOptions(await checkKey());
+  } catch {
+    // no key yet, a wrong key or no server: the box says so when Make rows is pressed
+  } finally {
+    state.optionsLoading = false;
+  }
+}
+
+function renderPick() {
+  if (!parts.pick) return;
+  const o = state.options;
+  parts.pick.hidden = !o;
+  parts.model.disabled = state.busy;
+  parts.effort.disabled = state.busy;
+  if (!o || parts.pickFor === o) return; // rebuild only when the server's lists change, so an open list stays open
+  parts.pickFor = o;
+  const saved = getChoice();
+  const model = o.models.some((m) => m.id === saved.model) ? saved.model : o.defaultModel;
+  const effort = o.efforts.includes(saved.effort) ? saved.effort : o.defaultEffort;
+  const mark = (on, text) => (on ? `${text} (default)` : text);
+  clear(parts.model).append(...o.models.map((m) => h('option', { value: m.id, selected: m.id === model }, mark(m.id === o.defaultModel, m.label || m.id))));
+  clear(parts.effort).append(...o.efforts.map((e) => h('option', { value: e, selected: e === effort }, mark(e === o.defaultEffort, effortName(e)))));
+  parts.model.value = model;
+  parts.effort.value = effort;
+}
+
+/** What to ask for: the picked model and effort, or nothing (the server's defaults) when the pickers are hidden. */
+function picked() {
+  return state.options ? { model: parts.model.value, effort: parts.effort.value } : {};
 }
 
 function renderKeyPanel() {
@@ -110,6 +186,7 @@ function renderKeyPanel() {
       setKey(k);
       input.value = '';
       note.textContent = `Saved. ${s.usedToday} of ${s.dailyCap} requests used today.`;
+      setOptions(s);
     } catch (e) {
       note.textContent = e.message;
     }
@@ -123,13 +200,16 @@ function renderKeyPanel() {
           note.textContent = 'Checking...';
           try {
             const s = await checkKey();
-            note.textContent = `The key works. ${s.usedToday} of ${s.dailyCap} requests used today (model: ${s.model}).`;
+            const dm = (Array.isArray(s.models) && s.models.find((m) => m.id === s.defaultModel)) || null;
+            const def = s.defaultModel ? ` Default: ${dm ? dm.label : s.defaultModel}, ${effortName(s.defaultEffort || 'none').toLowerCase()}.` : ` (model: ${s.model}).`;
+            note.textContent = `The key works. ${s.usedToday} of ${s.dailyCap} requests used today.${def}`;
+            setOptions(s);
           } catch (e) {
             note.textContent = e.message;
           }
         },
       }, 'Check'),
-      h('button', { class: 'btn small danger', type: 'button', disabled: !getKey(), onclick: () => { setKey(''); render(); } }, 'Forget key'),
+      h('button', { class: 'btn small danger', type: 'button', disabled: !getKey(), onclick: () => { setKey(''); setOptions(null); render(); } }, 'Forget key'),
       note));
 }
 
@@ -196,6 +276,8 @@ function renderPreview() {
         h('ul', null, result.errors.slice(0, 8).map((e) => h('li', null, e))));
       if (result.note) box2.append(h('p', { class: 'agent-note' }, result.note));
     }
+    const who = answeredEl(pv.calls, 'p');
+    if (who) box2.append(who);
     parts.preview.append(box2);
     return;
   }
@@ -204,7 +286,8 @@ function renderPreview() {
   const adds = describeAdditions(p, result.added);
   const head = h('div', { class: 'agent-prevhead' },
     h('strong', null, `Preview: ${n} event${n === 1 ? '' : 's'}${result.items.length > n ? ` in ${result.items.length} row${result.items.length === 1 ? '' : 's'}` : ''}`),
-    h('span', { class: 'agent-where' }, whereText()));
+    h('span', { class: 'agent-where' }, whereText()),
+    answeredEl(pv.calls));
   parts.preview.append(head);
   if (result.note) parts.preview.append(h('p', { class: 'agent-note' }, result.note));
   if (adds.length) parts.preview.append(h('ul', { class: 'agent-adds' }, adds.map((a) => h('li', null, a))));
@@ -232,6 +315,7 @@ function render() {
   parts.go.hidden = state.busy;
   parts.stop.hidden = !state.busy;
   parts.keyBtn.classList.toggle('on', state.keyOpen);
+  renderPick();
   setStatus(state.status, state.statusKind);
   renderKeyPanel();
   renderPreview();
@@ -282,7 +366,7 @@ async function run() {
   render();
   try {
     const r = await askAgent({
-      request, slice, project: app.project, ownerId: owner ? owner.id : null, sheetEvents: f.events,
+      request, slice, project: app.project, ownerId: owner ? owner.id : null, sheetEvents: f.events, ...picked(),
       signal: state.abort.signal, onStatus: (t) => setStatus(t),
     });
     if (key !== sheetKey()) {
@@ -366,7 +450,10 @@ function undoAccept() {
 function toggle(open = !state.open) {
   state.open = open;
   render();
-  if (open) requestAnimationFrame(() => parts.input && parts.input.focus());
+  if (open) {
+    requestAnimationFrame(() => parts.input && parts.input.focus());
+    fetchOptions(); // each time it opens, so a model added to the server's config shows up without a reload
+  }
 }
 
 // ---------------------------------------------------------------- hooks for the event views

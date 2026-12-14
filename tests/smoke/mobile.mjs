@@ -870,6 +870,11 @@ async function main() {
       const at = touchKit(ap, await ac.newCDPSession(ap));
       await ap.addInitScript(() => localStorage.setItem('eventide.agentKey', 'phone-key'));
       let posts = 0;
+      await ap.route('**/eventide/api/agent/status', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        ok: true, enabled: true, model: 'claude-opus-5-5', dailyCap: 50, usedToday: 1, remaining: 49,
+        models: [{ id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' }],
+        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], defaultModel: 'claude-opus-5-5', defaultEffort: 'high',
+      }) }));
       await ap.route('**/eventide/api/agent', (route) => {
         posts++;
         const answer = { rows: [{ type: 'event', conditions: [{ object: 'Hero', code: 'overlaps', params: { other: 'Spark' } }], actions: [{ object: 'Spark', code: 'destroy' }, { code: 'add_global', params: { g: 'Score', v: '1' } }] }] };
@@ -883,9 +888,11 @@ async function main() {
       const hiddenAtStart = await ap.evaluate(() => document.querySelector('.agent-box').hidden);
       await at.tapSel('[data-action="agent-toggle"]');
       await ap.waitForSelector('.agent-box:not([hidden])', { timeout: 3000 });
+      await ap.waitForSelector('.agent-pick:not([hidden])', { timeout: 3000 });
       await sleep(150);
-      const ab = await ap.evaluate(() => ({ box: rectOf('.agent-box'), input: rectOf('.agent-input'), go: rectOf('[data-action="agent-go"]'), font: getComputedStyle(document.querySelector('.agent-input')).fontSize, ov: overflowProbe() }));
+      const ab = await ap.evaluate(() => ({ box: rectOf('.agent-box'), input: rectOf('.agent-input'), go: rectOf('[data-action="agent-go"]'), model: rectOf('[data-action="agent-model"]'), effort: rectOf('[data-action="agent-effort"]'), font: getComputedStyle(document.querySelector('.agent-input')).fontSize, ov: overflowProbe() }));
       check('[iPhone 13] the agent box starts hidden and opens across the phone width', hiddenAtStart && inView(ab.box) && ab.box.w <= ab.box.W + 1 && inView(ab.input) && inView(ab.go) && ab.ov.scrolled === 0, `box ${Math.round(ab.box.w)} of ${ab.box.W}; ${ab.ov.count ? ab.ov.offenders.join(', ') : 'no overflow'}`);
+      check('[iPhone 13] the Model and Effort pickers fit the screen', inView(ab.model) && inView(ab.effort), `model ${ab.model ? Math.round(ab.model.w) : '?'}px, effort ${ab.effort ? Math.round(ab.effort.w) : '?'}px`);
       check('[iPhone 13] the request box does not zoom the page when tapped (16px text)', ab.font === '16px', ab.font);
       const at2 = await ap.evaluate(smallTargets, '.agent-box');
       check('[iPhone 13] agent box buttons are at least 40px', at2.small.length === 0, `${at2.total} targets${at2.small.length ? `; small: ${at2.small.slice(0, 5).join(', ')}` : ''}`);

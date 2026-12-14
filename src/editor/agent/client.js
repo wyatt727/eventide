@@ -4,6 +4,7 @@
 import { parseAgentText, convertAgentRows, LIMITS } from './core.js';
 
 const KEY_STORE = 'eventide.agentKey';
+const CHOICE_STORE = 'eventide.agentChoice';
 
 export function getKey() {
   try {
@@ -17,6 +18,22 @@ export function setKey(key) {
   try {
     if (key) localStorage.setItem(KEY_STORE, key.trim());
     else localStorage.removeItem(KEY_STORE);
+  } catch {}
+}
+
+/** The model and effort picked in this browser: { model, effort } (either may be ''). */
+export function getChoice() {
+  try {
+    const c = JSON.parse(localStorage.getItem(CHOICE_STORE) || '{}');
+    return { model: typeof c.model === 'string' ? c.model : '', effort: typeof c.effort === 'string' ? c.effort : '' };
+  } catch {
+    return { model: '', effort: '' };
+  }
+}
+
+export function setChoice(choice) {
+  try {
+    localStorage.setItem(CHOICE_STORE, JSON.stringify({ model: choice.model || '', effort: choice.effort || '' }));
   } catch {}
 }
 
@@ -63,24 +80,29 @@ async function call(path, { method = 'GET', body = null, key = getKey(), signal 
   return data || {};
 }
 
-/** Is the key accepted? Returns { model, dailyCap, usedToday, remaining } or throws. */
+/** Is the key accepted? Returns { models, efforts, defaultModel, defaultEffort, dailyCap, usedToday, remaining } or throws. */
 export function checkKey(key = getKey(), signal) {
   return call('agent/status', { key, signal });
 }
 
 /**
- * Ask the agent for rows. Returns { ok, result (from convertAgentRows), answerText, calls: [{ usage }], remaining }.
- * opts: { request, slice, project, ownerId, sheetEvents, signal, onStatus(text) }
+ * Ask the agent for rows. Returns { ok, result (from convertAgentRows), answerText, calls: [{ usage, seconds, model,
+ * modelLabel, effort }], remaining }. The server only honours a model and effort its config allows (else its defaults)
+ * and says in each answer which ones it used.
+ * opts: { request, slice, project, ownerId, sheetEvents, model, effort, signal, onStatus(text) }
  */
-export async function askAgent({ request, slice, project, ownerId = null, sheetEvents = [], signal, onStatus = () => {} }) {
+export async function askAgent({ request, slice, project, ownerId = null, sheetEvents = [], model = '', effort = '', signal, onStatus = () => {} }) {
   const text = String(request || '').trim().slice(0, LIMITS.request);
   const calls = [];
   let retry = null;
   let last = null;
   for (let attempt = 0; attempt < 2; attempt++) {
     onStatus(attempt ? 'Fixing the problems Eventide found...' : 'Asking the agent...');
-    const data = await call('agent', { method: 'POST', body: { request: text, project: slice, retry }, signal });
-    calls.push({ usage: data.usage || null, seconds: data.seconds });
+    const body = { request: text, project: slice, retry };
+    if (model) body.model = model;
+    if (effort) body.effort = effort;
+    const data = await call('agent', { method: 'POST', body, signal });
+    calls.push({ usage: data.usage || null, seconds: data.seconds, model: data.model || '', modelLabel: data.modelLabel || data.model || '', effort: data.effort || '' });
     const answerText = String(data.text || '');
     const parsed = parseAgentText(answerText);
     const result = parsed.error

@@ -1,11 +1,12 @@
 // The agent box server (server/agent-box/server.mjs) with a fake Claude CLI: the key check, the daily cap, the
-// rate limit, the timeout that kills the CLI, the isolation flags, token use in the log and no bodies in it.
+// rate limit, the timeout that kills the CLI, the isolation flags, the model and effort allowlists, token use in
+// the log and no bodies in it.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, writeFileSync, readFileSync, chmodSync, mkdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { makeService, hashKey, userMessage, dayOf } from '../server/agent-box/server.mjs';
+import { makeService, hashKey, userMessage, dayOf, pickRun, choices } from '../server/agent-box/server.mjs';
 
 const KEY = 'test-key-1234567890';
 
@@ -28,7 +29,7 @@ process.stdin.on('end', () => {
     return;
   }
   const seen = {
-    print: a.includes('-p'), model: flag('--model'), turns: flag('--max-turns'), format: flag('--output-format'),
+    print: a.includes('-p'), model: flag('--model'), effort: flag('--effort'), turns: flag('--max-turns'), format: flag('--output-format'),
     tools: flag('--tools'), safe: a.includes('--safe-mode'), sources: flag('--setting-sources'), strictMcp: a.includes('--strict-mcp-config'),
     noSession: a.includes('--no-session-persistence'), system: flag('--system-prompt-file'), cwd: process.cwd(),
     thinking: process.env.MAX_THINKING_TOKENS, envKeys: Object.keys(process.env).sort(), input,
@@ -115,7 +116,9 @@ test('a call runs the CLI isolated (no tools, one turn, safe mode, empty dir, cl
     const log = s.logLines().find((l) => l.event === 'ask' && l.status === 200);
     assert.equal(log.usage.cache_creation_input_tokens, 9000);
     assert.equal(log.cost_usd, 0.0123);
-    assert.equal(log.model, 'claude-sonnet-test');
+    assert.equal(log.model, 'sonnet');
+    assert.equal(log.effort, 'none');
+    assert.equal(log.modelUsed, 'claude-sonnet-test');
     const raw = readFileSync(s.config.logPath, 'utf8');
     assert.ok(!raw.includes('player touches'), 'no request text in the log');
     assert.ok(!raw.includes(KEY), 'no key in the log');
@@ -204,4 +207,75 @@ test('the retry message lists the problems; days are counted in New York time', 
   assert.match(m, /Your previous reply:\n\{"rows":\[\]\}/);
   assert.match(m, /- row 1: bad/);
   assert.equal(dayOf(new Date('2026-12-14T03:00:00Z'), 'America/New_York'), '2026-12-13');
+});
+
+const PICK_CFG = {
+  model: 'claude-opus-5-5', effort: 'high',
+  allowedModels: [{ id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' }],
+  allowedEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+};
+
+test('a request may pick a model and effort from the allowlists; anything else falls back to the defaults', () => {
+  assert.deepEqual(pickRun({ model: 'claude-sonnet-5-5', effort: 'low' }, PICK_CFG), { model: 'claude-sonnet-5-5', label: 'Sonnet 5.5', effort: 'low' });
+  assert.deepEqual(pickRun({}, PICK_CFG), { model: 'claude-opus-5-5', label: 'Opus 5.5', effort: 'high' });
+  assert.deepEqual(pickRun({ model: 'claude-fable-5-2', effort: 'ultra' }, PICK_CFG), { model: 'claude-opus-5-5', label: 'Opus 5.5', effort: 'high' }, 'values not in the lists are ignored');
+  assert.deepEqual(pickRun({ model: 'opus', effort: 'none' }, PICK_CFG), { model: 'claude-opus-5-5', label: 'Opus 5.5', effort: 'none' });
+  assert.deepEqual(pickRun({ model: ['claude-sonnet-5-5'], effort: { x: 1 } }, PICK_CFG), { model: 'claude-opus-5-5', label: 'Opus 5.5', effort: 'high' }, 'only strings count');
+  assert.deepEqual(pickRun({ model: '--dangerously-skip-permissions', effort: '--tools' }, PICK_CFG).model, 'claude-opus-5-5');
+  assert.equal(pickRun({ effort: 'max' }, { ...PICK_CFG, allowedEfforts: ['none', 'low'] }).effort, 'high', 'an effort the list leaves out falls back');
+  assert.equal(pickRun({ effort: 'high' }, { ...PICK_CFG, allowedEfforts: ['none', 'low'] }).effort, 'high', 'the default effort is always allowed');
+  // No allowlist: only the default model; the default is always offered even when the list leaves it out.
+  const bare = choices({ model: 'sonnet', effort: '', allowedModels: [], allowedEfforts: ['none', 'low'] });
+  assert.deepEqual(bare.models, [{ id: 'sonnet', label: 'sonnet' }]);
+  assert.equal(bare.defaultEffort, 'none');
+  const c = choices({ ...PICK_CFG, allowedModels: ['claude-sonnet-5-5', 'claude-sonnet-5-5', { id: 'x' }] });
+  assert.deepEqual(c.models, [{ id: 'claude-opus-5-5', label: 'claude-opus-5-5' }, { id: 'claude-sonnet-5-5', label: 'claude-sonnet-5-5' }, { id: 'x', label: 'x' }]);
+});
+
+test('status lists the choices; an ask runs the picked model and effort, says which answered, logs it and counts once', async () => {
+  const s = setup(PICK_CFG);
+  await new Promise((r) => s.server.once('listening', r));
+  try {
+    const st = await s.ask(null, { path: '/agent/status', method: 'GET' });
+    assert.equal(st.status, 200);
+    assert.deepEqual(st.body.models, PICK_CFG.allowedModels);
+    assert.deepEqual(st.body.efforts, PICK_CFG.allowedEfforts);
+    assert.equal(st.body.defaultModel, 'claude-opus-5-5');
+    assert.equal(st.body.defaultEffort, 'high');
+    assert.equal(st.body.model, 'claude-opus-5-5', 'the old field stays');
+
+    const picked = await s.ask(body('pick sonnet', { model: 'claude-sonnet-5-5', effort: 'low' }));
+    assert.equal(picked.status, 200);
+    let seen = JSON.parse(picked.body.text).seen;
+    assert.equal(seen.model, 'claude-sonnet-5-5');
+    assert.equal(seen.effort, 'low');
+    assert.equal(seen.thinking, undefined, 'thinking is on when an effort is picked');
+    assert.equal(picked.body.model, 'claude-sonnet-5-5');
+    assert.equal(picked.body.modelLabel, 'Sonnet 5.5');
+    assert.equal(picked.body.effort, 'low');
+    assert.equal(typeof picked.body.seconds, 'number');
+    assert.equal(picked.body.remaining, 4, 'one ask counts one, whatever the model');
+
+    const none = await s.ask(body('no thinking', { model: 'claude-opus-5-5', effort: 'none' }));
+    seen = JSON.parse(none.body.text).seen;
+    assert.equal(seen.model, 'claude-opus-5-5');
+    assert.equal(seen.effort, undefined);
+    assert.equal(seen.thinking, '0');
+    assert.equal(none.body.effort, 'none');
+
+    const bad = await s.ask(body('not allowed', { model: 'claude-fable-5-2', effort: 'ultra' }));
+    assert.equal(bad.status, 200);
+    seen = JSON.parse(bad.body.text).seen;
+    assert.equal(seen.model, 'claude-opus-5-5');
+    assert.equal(seen.effort, 'high');
+    assert.equal(bad.body.modelLabel, 'Opus 5.5');
+    assert.equal(bad.body.remaining, 2);
+
+    const asks = s.logLines().filter((l) => l.event === 'ask' && l.status === 200);
+    assert.deepEqual(asks.map((l) => [l.model, l.effort]), [['claude-sonnet-5-5', 'low'], ['claude-opus-5-5', 'none'], ['claude-opus-5-5', 'high']]);
+    assert.ok(asks.every((l) => typeof l.ms === 'number'));
+    assert.equal(s.svc.state().count, 3);
+  } finally {
+    await s.close();
+  }
 });

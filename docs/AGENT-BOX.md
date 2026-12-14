@@ -5,8 +5,8 @@ The agent box turns a plain-English request into event rows. Press **Ask AI** in
 ## How a request goes
 
 1. The editor builds a **project slice**: the names it needs and nothing else. That is the events being edited (a frame's events, or one object's own events), object names with their type, movement, alterable value and text names, animations and groups, object groups, global value and text names, frame names, sound names and event group names. No pictures, sounds, positions or ids. When a group of events is selected, its rows are sent as the focus. Big projects are cut down to fit 24 KB (fewer rows first, then objects that are not in the frame and have no events).
-2. The browser sends `{ request, project }` to `api/agent` next to the editor (on the live site, `/eventide/api/agent`) with the access key in the `X-Eventide-Key` header.
-3. The server checks the key, the limits and the size, then runs the Claude CLI once with the reference as the system prompt and the request plus the slice as the message.
+2. The browser sends `{ request, project, model, effort }` to `api/agent` next to the editor (on the live site, `/eventide/api/agent`) with the access key in the `X-Eventide-Key` header. `model` and `effort` are what the box's Model and Effort pickers show (see below).
+3. The server checks the key, the limits and the size, picks the model and effort (only values its config allows, else its defaults), then runs the Claude CLI once with the reference as the system prompt and the request plus the slice as the message. The answer says which model and effort answered (`model`, `modelLabel`, `effort`) and how long it took (`seconds`); the box shows that under the preview.
 4. The model answers with rows as JSON (the format is in `docs/AGENT-REFERENCE.md`). The editor checks every row against Eventide's own registry: known conditions and actions, the right parameters, objects and groups the project has, expressions that parse and use known functions, Self only in object events. Rows that pass are turned into ordinary rows with ids.
 5. If something is wrong, the editor asks once more, sending the previous answer and the list of problems. If the second answer is still wrong, the box lists the problems and adds nothing.
 6. Accept adds the rows as one undo step: after the selected row, into the selected group, or at the end. New global names or value names the rows need are added in the same step, and the preview says which. Edit does the same and opens the first line for changes. The box's Undo button takes them out again as long as nothing else has changed since; Edit > Undo always works.
@@ -32,17 +32,35 @@ The reference is the system prompt and does not change between requests, so repe
 | Empty folder the CLI runs in | `/home/debian/eventide-agent/empty` |
 | Web server | nginx `location ^~ /eventide/api/` in the site that serves `/eventide/`, proxying to the server (`server/agent-box/nginx-location.conf`) |
 
-Routes: `POST /agent` (a request) and `GET /agent/status` (is the key good, how many are left today). Both need the key.
+Routes: `POST /agent` (a request) and `GET /agent/status` (is the key good, how many are left today, and the model and effort choices). Both need the key.
+
+### Picking the model and effort
+
+The box has a **Model** and an **Effort** picker next to Key. They appear once a key is saved and fill themselves from `GET /agent/status`, which returns `models` (`[{ id, label }]`), `efforts`, `defaultModel` and `defaultEffort`. The box asks again each time it opens, so a model added to `config.json` shows up without a rebuild or a reload. The pick is kept in the browser's localStorage (`eventide.agentChoice`); a saved pick the server no longer offers falls back to the default.
+
+A request may carry `model` and `effort`. The server uses them only when they are in its lists (`allowedModels`, `allowedEfforts`); anything else, including no value, gets the defaults (`model`, `effort`). The default model and effort are always allowed. A request counts as one toward the daily cap whichever model it picks.
+
+To offer another model, add it to `allowedModels` in `config.json` (an id the CLI's `--model` accepts, with a label for the picker):
+
+```json
+"allowedModels": [
+  { "id": "claude-sonnet-5-5", "label": "Sonnet 5.5" },
+  { "id": "claude-opus-5-5", "label": "Opus 5.5" }
+],
+"allowedEfforts": ["none", "low", "medium", "high", "xhigh", "max"]
+```
+
+`none` means no thinking (`MAX_THINKING_TOKENS=0`, no `--effort`); the others are passed as `--effort`. Higher efforts are slower: keep `timeoutSeconds` (and nginx `proxy_read_timeout` above it) long enough for the slowest pick.
 
 Each request runs:
 
 ```sh
-claude -p --model sonnet --max-turns 1 --output-format json --tools "" --safe-mode \
+claude -p --model <model> --max-turns 1 --output-format json --tools "" --safe-mode \
   --setting-sources "" --strict-mcp-config --no-session-persistence \
-  --system-prompt-file /var/www/html/eventide/agent-reference.md
+  --system-prompt-file /var/www/html/eventide/agent-reference.md [--effort <effort>]
 ```
 
-with `MAX_THINKING_TOKENS=0` (thinking off), the message on stdin, the empty folder as its working directory and a clean environment (only `HOME`, `PATH`, `LANG` and the CLI's own switches). No tools, no MCP servers, no CLAUDE.md, settings, skills, plugins, hooks or memory, one turn, nothing saved. It uses the CLI's own login on the VPS, so it works with nobody else's computer on.
+with `--effort` for a picked effort, or `MAX_THINKING_TOKENS=0` (thinking off) for `none`, the message on stdin, the empty folder as its working directory and a clean environment (only `HOME`, `PATH`, `LANG` and the CLI's own switches). No tools, no MCP servers, no CLAUDE.md, settings, skills, plugins, hooks or memory, one turn, nothing saved. It uses the CLI's own login on the VPS, so it works with nobody else's computer on.
 
 ### The access key
 
@@ -66,10 +84,13 @@ Put the second output in `keyHashes`. To take a key away, remove its hash.
 | `timeoutSeconds` | 60 | the CLI is killed (its whole process group) after this, and the request gets 504 |
 | `maxRequestBytes` | 65536 | bigger request bodies get 413 (nginx also stops anything over 128 KB) |
 | `maxRequestChars` | 2000 | the longest request text |
-| `model` | `sonnet` | passed to `--model` (`sonnet`, `opus`, `haiku` or a full model id) |
+| `model` | `sonnet` | the default model, passed to `--model` (`sonnet`, `opus`, `haiku` or a full model id); the live server uses `claude-opus-5-5` |
+| `effort` | `""` | the default effort: empty or `none` = no thinking (`MAX_THINKING_TOKENS=0`); `low`, `medium`, `high`, `xhigh` or `max` passes `--effort` and turns thinking on (slower: raise `timeoutSeconds` and nginx `proxy_read_timeout` with it); the live server uses `high` |
+| `allowedModels` | `[]` | models a request may pick instead of the default: ids, or `{ "id", "label" }` for a friendly name in the picker. Empty = only the default |
+| `allowedEfforts` | all six | efforts a request may pick: `none`, `low`, `medium`, `high`, `xhigh`, `max` |
 | `enabled` | true | `false` turns the box off: requests get 503 with "turned off" |
 
-The server reads `config.json` again when it changes, so a new cap, model or key takes effect on the next request without a restart.
+The server reads `config.json` again when it changes, so a new cap, model, allowlist or key takes effect on the next request without a restart.
 
 ### Turning it off
 
@@ -78,12 +99,22 @@ The server reads `config.json` again when it changes, so a new cap, model or key
 
 ### The log
 
-One JSON line per event in `logs/agent.log`: the time, the kind (`start`, `ask`, `status`, `config-error`, `warning`), the HTTP status, how long it took, the body size, whether it was the retry, the model, the token use from the CLI (`input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`), the cost the CLI reports, and the first 12 characters of the key's hash. Request text, project slices, answers and keys are never logged.
+One JSON line per event in `logs/agent.log`: the time, the kind (`start`, `ask`, `status`, `config-error`, `warning`), the HTTP status, how long it took (`ms`), the body size, whether it was the retry, the model and effort that ran (`model`, `effort`), the model id the CLI reports (`modelUsed`), the token use from the CLI (`input_tokens`, `cache_creation_input_tokens`, `cache_read_input_tokens`, `output_tokens`), the cost the CLI reports, and the first 12 characters of the key's hash. Request text, project slices, answers and keys are never logged.
 
 To see today's token use:
 
 ```sh
 grep '"event":"ask"' ~/eventide-agent/logs/agent.log | tail -20
+```
+
+To compare models and efforts (asks, average seconds and cost for each pick):
+
+```sh
+grep '"event":"ask"' ~/eventide-agent/logs/agent.log | grep '"status":200' | node -e '
+  const m = {}; for (const l of require("fs").readFileSync(0, "utf8").trim().split("\n")) {
+    const j = JSON.parse(l); const k = `${j.model} / ${j.effort || "?"}`; const x = (m[k] ||= { asks: 0, ms: 0, cost: 0 });
+    x.asks++; x.ms += j.ms || 0; x.cost += j.cost_usd || 0; }
+  for (const [k, x] of Object.entries(m)) console.log(k, x.asks, "asks,", (x.ms / x.asks / 1000).toFixed(1), "s avg, $" + x.cost.toFixed(3));'
 ```
 
 ### When the CLI is logged out
@@ -116,9 +147,18 @@ sudo systemctl daemon-reload && sudo systemctl enable --now eventide-agent
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
+The site itself (with `agent-reference.md`) is the built `dist/` folder. Copy it with world-readable permissions, or nginx answers 403:
+
+```sh
+npm run build
+rsync -a --delete --chmod=D755,F644 dist/ <server>:/var/www/html/eventide/
+```
+
+To update the server later, copy `server.mjs` over the old one (keep a copy of the old one) and `sudo systemctl restart eventide-agent`; `config.json` changes need no restart.
+
 ## Tests
 
 - `tests/agent.test.mjs`: the reference matches the registry, the slice holds only names and fits its cap, rows convert (Self, For each, groups, new names), every kind of mistake gives a readable message, and accepted example rows run in the runtime.
-- `tests/agent-server.test.mjs`: the server with a stand-in CLI: 401 without the key, the isolation flags and clean environment, the rate limit, the daily cap (kept across restarts), the timeout kill, the logged-out case, size limits and that the log has no bodies or keys.
+- `tests/agent-server.test.mjs`: the server with a stand-in CLI: 401 without the key, the isolation flags and clean environment, the rate limit, the daily cap (kept across restarts), the timeout kill, the logged-out case, size limits, that the log has no bodies or keys, and the model and effort allowlists (a picked value runs, anything else falls back to the default, the answer and the log say which ran, one ask counts one).
 - `tools/agent-live-check.mjs`: two real requests against a running server (above).
-- `npm run smoke` and `npm run smoke:mobile`: the box in the built editor with a mocked server: closed by default, the key, a bad answer and the retry, the preview, Accept as one undo step, Undo, Self rows in object events, and the box on a phone.
+- `npm run smoke` and `npm run smoke:mobile`: the box in the built editor with a mocked server: closed by default, the key, the Model and Effort pickers (filled from the status, the pick sent and remembered, the answer line), a bad answer and the retry, the preview, Accept as one undo step, Undo, Self rows in object events, and the box on a phone.

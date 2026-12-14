@@ -10,6 +10,11 @@
 .agent-ask { display: flex; flex-direction: column; gap: 6px; max-width: 1000px; }
 .agent-input { width: 100%; min-height: 44px; resize: vertical; line-height: 1.4; }
 .agent-actions, .agent-prevbtns, .agent-keyrow { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.agent-pick { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.agent-pick[hidden], .agent-actions .btn[hidden] { display: none; }
+.agent-pick label { display: inline-flex; align-items: center; gap: 4px; }
+.agent-pick label > span { color: var(--muted); font-size: 12px; }
+.agent-select { min-height: 24px; padding-top: 1px; padding-bottom: 1px; font-size: 12px; max-width: 200px; }
 .agent-status { color: var(--muted); font-size: 12px; min-width: 0; overflow-wrap: anywhere; }
 .agent-status[data-kind='error'] { color: var(--bad); }
 .agent-keypanel { display: flex; flex-direction: column; gap: 6px; max-width: 640px; padding: 8px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--panel); }
@@ -20,7 +25,8 @@
 .agent-preview { display: flex; flex-direction: column; gap: 6px; max-width: 1000px; }
 .agent-preview:empty { display: none; }
 .agent-prevhead { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
-.agent-where, .agent-usage { color: var(--muted); font-size: 12px; }
+.agent-where, .agent-usage, .agent-answered { color: var(--muted); font-size: 12px; }
+.agent-problems .agent-answered { margin: 4px 0 0; }
 .agent-note { margin: 0; padding: 4px 8px; border-left: 3px solid var(--sel); background: var(--sel-soft); border-radius: 0 4px 4px 0; }
 .agent-adds { margin: 0; padding-left: 20px; color: var(--muted); font-size: 12px; }
 .agent-rows { padding: 0; max-width: none; border: 1px dashed var(--accent); border-radius: var(--radius); padding: 4px; }

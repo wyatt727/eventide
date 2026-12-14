@@ -3,7 +3,8 @@
 // web server's /eventide/api/ path. It checks the access key, the daily cap and the rate limit, then runs the
 // Claude CLI once per request (print mode, no tools, one turn, JSON out) with the generated reference as the
 // system prompt, in an empty directory, and returns the model's text. The editor checks the rows itself.
-// Logs carry no request bodies: time, key id, status, duration and token use only. See docs/AGENT-BOX.md.
+// A request may pick its model and effort, but only from the config's allowlists (else the defaults apply).
+// Logs carry no request bodies: time, key id, status, duration, model, effort and token use only. See docs/AGENT-BOX.md.
 import { createServer } from 'node:http';
 import { spawn } from 'node:child_process';
 import { createHash, timingSafeEqual } from 'node:crypto';
@@ -21,7 +22,11 @@ export const DEFAULTS = {
   maxRequestBytes: 65536,
   maxRequestChars: 2000,
   timeoutSeconds: 60,
-  model: 'sonnet',
+  model: 'sonnet', // the default model
+  effort: '', // the default effort: '' or 'none' = no thinking; low|medium|high|xhigh|max turns thinking on at that effort
+  // What a request may pick instead of the defaults. Models: ids or { id, label }; the default model is always allowed.
+  allowedModels: [],
+  allowedEfforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
   claudeBin: '/home/debian/.npm-global/bin/claude',
   referencePath: '/var/www/html/eventide/agent-reference.md',
   workDir: '/home/debian/eventide-agent/empty',
@@ -56,6 +61,38 @@ export function userMessage({ request, project, retry }) {
   return s;
 }
 
+const normEffort = (e) => (!e || e === 'none' ? 'none' : String(e));
+
+/** The models and efforts a request may pick, and the defaults (what GET /agent/status sends the editor). */
+export function choices(cfg) {
+  const models = [];
+  const add = (m) => {
+    const id = typeof m === 'string' ? m : m && typeof m.id === 'string' ? m.id : '';
+    if (!id || models.some((x) => x.id === id)) return;
+    const label = m && typeof m.label === 'string' && m.label.trim() ? m.label.trim() : id;
+    models.push({ id, label });
+  };
+  (Array.isArray(cfg.allowedModels) ? cfg.allowedModels : []).forEach(add);
+  if (!models.some((x) => x.id === cfg.model)) models.unshift({ id: cfg.model, label: cfg.model });
+  const efforts = [];
+  for (const e of [...(Array.isArray(cfg.allowedEfforts) ? cfg.allowedEfforts : []), cfg.effort]) {
+    if (typeof e !== 'string' && e) continue;
+    const v = normEffort(e);
+    if (!efforts.includes(v)) efforts.push(v);
+  }
+  return { models, efforts, defaultModel: cfg.model, defaultEffort: normEffort(cfg.effort) };
+}
+
+/** The model and effort for one request: the asked-for value when the config allows it, else the default. */
+export function pickRun(body, cfg) {
+  const c = choices(cfg);
+  const askedModel = body && typeof body.model === 'string' ? body.model : '';
+  const askedEffort = body && typeof body.effort === 'string' ? body.effort : '';
+  const model = c.models.find((m) => m.id === askedModel) || c.models.find((m) => m.id === c.defaultModel);
+  const effort = askedEffort && c.efforts.includes(normEffort(askedEffort)) ? normEffort(askedEffort) : c.defaultEffort;
+  return { model: model.id, label: model.label, effort };
+}
+
 /** Check the posted body. Returns { value } or { error }. */
 export function checkBody(body, cfg) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return { error: 'Send a JSON object.' };
@@ -81,14 +118,16 @@ export function runClaude(cfg, message, { env = process.env } = {}) {
       '--tools', '', '--safe-mode', '--setting-sources', '', '--strict-mcp-config', '--no-session-persistence',
       '--system-prompt-file', cfg.referencePath,
     ];
+    const effort = normEffort(cfg.effort);
+    if (effort !== 'none') args.push('--effort', effort);
     const childEnv = {
       HOME: env.HOME || '/home/debian',
       PATH: '/usr/local/bin:/usr/bin:/bin',
       LANG: 'C.UTF-8',
-      MAX_THINKING_TOKENS: '0',
       DISABLE_AUTOUPDATER: '1',
       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     };
+    if (effort === 'none') childEnv.MAX_THINKING_TOKENS = '0';
     if (env.CLAUDE_CODE_OAUTH_TOKEN) childEnv.CLAUDE_CODE_OAUTH_TOKEN = env.CLAUDE_CODE_OAUTH_TOKEN;
     let child;
     try {
@@ -254,7 +293,7 @@ export function makeService({ configPath = null, config = null, env = process.en
     today();
     const remaining = () => Math.max(0, cfg.dailyCap - state.count);
     if (isStatus) {
-      return send(res, 200, { ok: true, enabled: cfg.enabled !== false, model: cfg.model, dailyCap: cfg.dailyCap, usedToday: state.count, remaining: remaining(), perMinute: cfg.perMinute, timeoutSeconds: cfg.timeoutSeconds });
+      return send(res, 200, { ok: true, enabled: cfg.enabled !== false, model: cfg.model, effort: normEffort(cfg.effort), ...choices(cfg), dailyCap: cfg.dailyCap, usedToday: state.count, remaining: remaining(), perMinute: cfg.perMinute, timeoutSeconds: cfg.timeoutSeconds });
     }
     if (cfg.enabled === false) return send(res, 503, { error: 'The agent box is turned off on the server.' });
 
@@ -292,24 +331,27 @@ export function makeService({ configPath = null, config = null, env = process.en
     state.count++;
     state.perKey[id] = (state.perKey[id] || 0) + 1;
     saveState();
+    const pick = pickRun(parsed, cfg);
+    const answered = { model: pick.model, modelLabel: pick.label, effort: pick.effort };
     const started = Date.now();
     let r;
     try {
-      r = await runClaude(cfg, userMessage(checked.value), { env });
+      r = await runClaude({ ...cfg, model: pick.model, effort: pick.effort }, userMessage(checked.value), { env });
     } finally {
       busy.delete(id);
     }
     const ms = Date.now() - started;
-    log({ event: 'ask', key: id, status: r.ok ? 200 : r.status, ms, bytes: body.size, retry: !!checked.value.retry, model: r.model || cfg.model, usage: r.usage || null, cost_usd: r.cost ?? null, detail: r.detail });
+    const seconds = Math.round(ms / 100) / 10;
+    log({ event: 'ask', key: id, status: r.ok ? 200 : r.status, ms, bytes: body.size, retry: !!checked.value.retry, model: pick.model, effort: pick.effort, modelUsed: r.model || null, usage: r.usage || null, cost_usd: r.cost ?? null, detail: r.detail });
     if (!r.ok) {
       if (r.status === 503 || r.status === 500) {
         // Nothing reached the model: give the request back.
         state.count = Math.max(0, state.count - 1);
         saveState();
       }
-      return send(res, r.status, { error: r.error, remaining: remaining() });
+      return send(res, r.status, { error: r.error, remaining: remaining(), ...answered, seconds });
     }
-    return send(res, 200, { ok: true, text: r.text, usage: r.usage, cost_usd: r.cost, seconds: Math.round(ms / 100) / 10, remaining: remaining() });
+    return send(res, 200, { ok: true, text: r.text, usage: r.usage, cost_usd: r.cost, ...answered, seconds, remaining: remaining() });
   }
 
   loadConfig();
@@ -334,7 +376,7 @@ export function makeService({ configPath = null, config = null, env = process.en
         });
       });
       server.requestTimeout = (cfg.timeoutSeconds + 15) * 1000;
-      server.listen(cfg.port, cfg.host, () => log({ event: 'start', port: cfg.port, model: cfg.model, dailyCap: cfg.dailyCap }));
+      server.listen(cfg.port, cfg.host, () => log({ event: 'start', port: cfg.port, model: cfg.model, effort: normEffort(cfg.effort), dailyCap: cfg.dailyCap }));
       return server;
     },
   };

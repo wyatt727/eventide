@@ -1152,7 +1152,11 @@ async function main() {
     const agentSeen = { posts: [], statusKeys: [] };
     await aq.route('**/eventide/api/agent/status', (route) => {
       agentSeen.statusKeys.push(route.request().headers()['x-eventide-key'] || '');
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, enabled: true, model: 'sonnet', dailyCap: 50, usedToday: 0, remaining: 50, perMinute: 6, timeoutSeconds: 60 }) });
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+        ok: true, enabled: true, model: 'claude-opus-5-5', effort: 'high', dailyCap: 50, usedToday: 0, remaining: 50, perMinute: 6, timeoutSeconds: 180,
+        models: [{ id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' }],
+        efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'], defaultModel: 'claude-opus-5-5', defaultEffort: 'high',
+      }) });
     });
     await aq.route('**/eventide/api/agent', (route) => {
       const req = route.request();
@@ -1167,7 +1171,9 @@ async function main() {
       } else {
         answer = { rows: [{ type: 'event', conditions: [{ object: 'Hero', code: 'overlaps', params: { other: 'Spark' } }], actions: [{ object: 'Spark', code: 'destroy' }, { code: 'add_global', params: { g: 'Score', v: '1' } }] }], note: 'Only the spark the hero touches goes.' };
       }
-      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, text: '```json\n' + JSON.stringify(answer) + '\n```', usage, seconds: 1.2, remaining: 50 - agentSeen.posts.length }) });
+      const labels = { 'claude-sonnet-5-5': 'Sonnet 5.5', 'claude-opus-5-5': 'Opus 5.5' };
+      const model = labels[body.model] ? body.model : 'claude-opus-5-5';
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, text: '```json\n' + JSON.stringify(answer) + '\n```', usage, model, modelLabel: labels[model], effort: body.effort || 'high', seconds: 1.2, remaining: 50 - agentSeen.posts.length }) });
     });
     await aq.goto(`${process.env.EVENTIDE_URL || `${base}/eventide/`}?sample`);
     await aq.waitForFunction(() => window.__eventideReady === true && window.Eventide.app.project && window.Eventide.app.project.name === 'Lantern Hop', null, { timeout: 15000 });
@@ -1181,13 +1187,27 @@ async function main() {
     const aBefore = await aq.evaluate(() => ({ json: window.__canon(window.Eventide.app.project), hist: window.Eventide.app.history.length, events: window.Eventide.app.frame.events.length }));
     await aq.fill('.agent-input', 'When the hero touches a spark, destroy the spark and add 1 to score');
     await aq.click('[data-action="agent-go"]');
-    const akeyAsk = await aq.evaluate(() => ({ panel: !document.querySelector('.agent-keypanel').hidden, status: document.querySelector('.agent-status').textContent }));
+    const akeyAsk = await aq.evaluate(() => ({ panel: !document.querySelector('.agent-keypanel').hidden, status: document.querySelector('.agent-status').textContent, stop: getComputedStyle(document.querySelector('[data-action="agent-stop"]')).display }));
+    check('Stop is hidden while nothing is running', akeyAsk.stop === 'none', akeyAsk.stop);
     check('Make rows without a key opens the key field and sends nothing', akeyAsk.panel && /access key/i.test(akeyAsk.status) && agentSeen.posts.length === 0, JSON.stringify(akeyAsk));
     await aq.fill('.agent-keypanel input[type=password]', 'smoke-key-123');
     await aq.click('[data-action="agent-key-save"]');
     await aq.waitForFunction(() => /Saved/.test(document.querySelector('.agent-keynote').textContent), null, { timeout: 3000 });
     const astored = await aq.evaluate(() => localStorage.getItem('eventide.agentKey'));
     check('the key is checked with the server, then kept in this browser', astored === 'smoke-key-123' && agentSeen.statusKeys.includes('smoke-key-123'));
+    const pickState = () => ({
+      hidden: document.querySelector('.agent-pick').hidden,
+      models: [...document.querySelectorAll('[data-action="agent-model"] option')].map((o) => o.textContent),
+      efforts: [...document.querySelectorAll('[data-action="agent-effort"] option')].map((o) => o.value),
+      model: document.querySelector('[data-action="agent-model"]').value,
+      effort: document.querySelector('[data-action="agent-effort"]').value,
+    });
+    const apick = await aq.evaluate(pickState);
+    check('Model and Effort pickers fill from the server, with its defaults picked', !apick.hidden && apick.models.join() === 'Sonnet 5.5,Opus 5.5 (default)' && apick.efforts.join() === 'none,low,medium,high,xhigh,max' && apick.model === 'claude-opus-5-5' && apick.effort === 'high', JSON.stringify(apick));
+    await aq.selectOption('[data-action="agent-model"]', 'claude-sonnet-5-5');
+    await aq.selectOption('[data-action="agent-effort"]', 'low');
+    const achoice = await aq.evaluate(() => localStorage.getItem('eventide.agentChoice'));
+    check('the model and effort pick is remembered in this browser', achoice === JSON.stringify({ model: 'claude-sonnet-5-5', effort: 'low' }), achoice);
     await aq.click('[data-action="agent-go"]');
     await aq.waitForSelector('[data-action="agent-accept"]', { timeout: 5000 });
     const apv = await aq.evaluate(() => ({
@@ -1195,6 +1215,7 @@ async function main() {
       note: (document.querySelector('.agent-preview .agent-note') || {}).textContent || '',
       head: document.querySelector('.agent-prevhead').innerText,
       usage: (document.querySelector('.agent-usage') || {}).textContent || '',
+      answered: (document.querySelector('.agent-prevhead .agent-answered') || {}).textContent || '',
       json: window.__canon(window.Eventide.app.project), hist: window.Eventide.app.history.length,
     }));
     const ap1 = agentSeen.posts[0];
@@ -1203,6 +1224,8 @@ async function main() {
     check('a bad answer is sent back once with the problems listed', agentSeen.posts.length === 2 && ap2.body.retry && ap2.body.retry.errors.some((e) => /touches_sparkle/.test(e)) && /touches_sparkle/.test(ap2.body.retry.previous), ap2 ? JSON.stringify(ap2.body.retry.errors) : `${agentSeen.posts.length} posts`);
     check('the fixed answer shows as a preview of ordinary rows', apv.rows.length === 1 && /Hero/.test(apv.rows[0]) && /Spark/.test(apv.rows[0]) && /Score/.test(apv.rows[0]) && /Preview: 1 event/.test(apv.head) && /spark the hero/.test(apv.note), JSON.stringify(apv.rows));
     check('the preview shows token use, including cache reads', /2 calls/.test(apv.usage) && /9000 from cache/.test(apv.usage), apv.usage);
+    check('both calls ask for the picked model and effort', ap1 && ap2 && ap1.body.model === 'claude-sonnet-5-5' && ap1.body.effort === 'low' && ap2.body.model === 'claude-sonnet-5-5' && ap2.body.effort === 'low', ap1 ? JSON.stringify([ap1.body.model, ap1.body.effort]) : 'no request');
+    check('the preview says which model and effort answered and how long it took', apv.answered === 'Answered by Sonnet 5.5 at low effort in 1.2 s + 1.2 s', apv.answered);
     check('nothing changes until Accept', apv.json === aBefore.json && apv.hist === aBefore.hist);
     await aq.click('[data-action="agent-accept"]');
     await aq.waitForSelector('[data-action="agent-undo"]', { timeout: 3000 });
@@ -1234,6 +1257,15 @@ async function main() {
     await aq.click('[data-action="agent-accept"]');
     const aso = await aq.evaluate((id) => { const evs = window.Eventide.app.project.objects[id].events; const e = evs[evs.length - 1]; return { cond: e.conditions[0], act: e.actions[0] }; }, agloom);
     check('accepted Self rows land in the object\'s own events', aso.cond.code === 'compare_x' && aso.cond.objectId === '#self' && aso.act.code === 'set_x' && aso.act.objectId === '#self', JSON.stringify(aso));
+    // the pick survives a reload
+    await aq.reload();
+    await aq.waitForFunction(() => window.__eventideReady === true && window.Eventide.app.project && window.Eventide.app.project.name === 'Lantern Hop', null, { timeout: 15000 });
+    await aq.evaluate(() => { const { app } = window.Eventide; app.setFrame(1); app.setView('eventlist'); });
+    await aq.waitForSelector('[data-action="agent-toggle"]', { timeout: 5000 });
+    await aq.click('[data-action="agent-toggle"]');
+    await aq.waitForSelector('.agent-pick:not([hidden])', { timeout: 3000 });
+    const apick2 = await aq.evaluate(pickState);
+    check('after a reload the box opens with the remembered model and effort', apick2.model === 'claude-sonnet-5-5' && apick2.effort === 'low', JSON.stringify(apick2));
     await aq.close();
 
     const errs = consoleErrors.filter(Boolean);
