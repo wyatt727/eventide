@@ -75,6 +75,25 @@
 .evg-cell.dim { color: var(--muted); }
 .evg-cell.na { cursor: default; background: repeating-linear-gradient(45deg, transparent 0 5px, var(--line-soft) 5px 6px); }
 .evg-count { font-size: 10px; font-weight: 700; color: var(--text-2); vertical-align: top; margin-left: 1px; }
+/* Cell drag and drop (1.7) */
+.evg-cell.drag-armed { outline: 2px dashed var(--accent); outline-offset: -3px; }
+.evg-cell.drag-src { outline: 2px dashed var(--accent); outline-offset: -3px; opacity: 0.7; }
+.evg-cell.drop-ok { outline: 2px solid var(--accent); outline-offset: -2px; background: var(--accent-soft) !important; }
+.evg-cell.drop-no { outline: 2px solid var(--bad); outline-offset: -2px; cursor: no-drop; }
+.evg-cell-dragging, .evg-cell-dragging * { cursor: grabbing !important; }
+body.evg-noselect, body.evg-noselect * { user-select: none; -webkit-user-select: none; }
+.evg-cell-ghost {
+  position: fixed; left: 0; top: 0; z-index: 10000; pointer-events: none; display: flex; align-items: center; gap: 6px;
+  padding: 3px 8px 3px 3px; border-radius: 7px; background: var(--panel); border: 1px solid var(--accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); font-size: 12px; color: var(--text); white-space: nowrap;
+}
+.evg-ghost-box {
+  width: 30px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px;
+  background: var(--bg-2); color: var(--good); border: 1px solid var(--line);
+}
+.evg-cell-ghost.empty .evg-ghost-box { color: var(--muted); }
+.evg-cell-ghost.no { border-color: var(--bad); }
+.evg-cell-ghost.no .evg-ghost-label { color: var(--bad); }
 .evg-fill { border-right: none !important; background: var(--bg); }
 
 .evg-row.disabled .evg-ctext { opacity: 0.5; text-decoration: line-through; }

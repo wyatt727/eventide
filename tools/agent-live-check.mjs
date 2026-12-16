@@ -1,11 +1,12 @@
-// Two real requests through a live agent box server, checked the way the editor checks them, with the token
-// use of each call. Spends 2 of the day's requests (more if a reply needs its retry).
+// Real requests through a live agent box server, checked the way the editor checks them, with the model, effort and
+// token use of each call: two that make rows, a question, and Explain for rows and for a movement. Spends 5 of the
+// day's requests (more if a reply needs its retry).
 //   node tools/agent-live-check.mjs <key file> [site URL]
 // The key is read from the file and never printed. The site URL defaults to the live Eventide.
 import { readFileSync } from 'node:fs';
 import { registry, newProject, newFrame, newObjectDef, newObjectGroup, newImageAsset, newSoundAsset, newGroup } from '../src/runtime/index.js';
 import { EXAMPLE_SLICE } from '../src/editor/agent/reference.js';
-import { projectSlice, parseAgentText, convertAgentRows, toAgentRows } from '../src/editor/agent/core.js';
+import { projectSlice, parseAgentText, convertAgentRows, toAgentRows, answerFromReply, explainRowsSlice, explainMovementSlice } from '../src/editor/agent/core.js';
 
 const [keyFile, site = 'https://wobbz.myddns.me/eventide/'] = process.argv.slice(2);
 if (!keyFile) {
@@ -53,6 +54,37 @@ const cases = [
 ];
 
 let failed = 0;
+let coinItems = null;
+const usageLine = (body) => {
+  const u = body.usage || {};
+  return `${body.modelLabel || body.model || '?'} at ${body.effort || '?'} effort, input ${u.input_tokens}, cache write ${u.cache_creation_input_tokens}, cache read ${u.cache_read_input_tokens}, output ${u.output_tokens}, cost $${body.cost_usd}, ${body.remaining} left today`;
+};
+/** One call that should come back as a plain-text answer (question or explain mode). */
+async function answerCase(name, body, check) {
+  const t0 = Date.now();
+  const res = await fetch(api, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Eventide-Key': key }, body: JSON.stringify(body) });
+  const data = await res.json().catch(() => ({}));
+  const secs = ((Date.now() - t0) / 1000).toFixed(1);
+  if (!res.ok) {
+    console.log(`${name}: HTTP ${res.status} after ${secs} s: ${data.error || ''}`);
+    failed++;
+    return;
+  }
+  console.log(`${name}: ${secs} s, ${usageLine(data)}`);
+  const answer = answerFromReply(String(data.text || ''));
+  const problem = !answer ? 'no answer text' : check ? check(answer) : '';
+  if (problem) {
+    failed++;
+    console.log(`  answer refused: ${problem}`);
+  }
+  console.log(`  answer (${answer.length} characters):\n${answer.split('\n').map((l) => `    ${l}`).join('\n')}`);
+  const parsed = parseAgentText(String(data.text || ''));
+  if (!parsed.error && Array.isArray(parsed.answer.rows) && parsed.answer.rows.length) {
+    const r = convertAgentRows(parsed.answer, p, { ownerId: null, sheetEvents: level.events });
+    console.log(`  with ${parsed.answer.rows.length} row(s) to add: ${r.ok ? 'they check out' : `refused (${r.errors.join('; ')})`}`);
+  }
+}
+
 for (const c of cases) {
   const slice = projectSlice(p, { frame: level, ownerId: c.ownerId, registry });
   let retry = null;
@@ -67,17 +99,24 @@ for (const c of cases) {
       result = null;
       break;
     }
-    const u = body.usage || {};
-    console.log(`${c.name}${attempt ? ' (retry)' : ''}: ${secs} s, input ${u.input_tokens}, cache write ${u.cache_creation_input_tokens}, cache read ${u.cache_read_input_tokens}, output ${u.output_tokens}, cost $${body.cost_usd}, ${body.remaining} left today`);
+    console.log(`${c.name}${attempt ? ' (retry)' : ''}: ${secs} s, ${usageLine(body)}`);
     const parsed = parseAgentText(body.text || '');
     result = parsed.error ? { ok: false, errors: [parsed.error] } : convertAgentRows(parsed.answer, p, { ownerId: c.ownerId, sheetEvents: c.sheet });
     if (result.ok) break;
     retry = { previous: String(body.text || '').slice(0, 12000), errors: result.errors.slice(0, 20) };
   }
+  if (result && result.ok && !c.ownerId) coinItems = result.items;
   if (result && result.ok) console.log(`  rows check out:\n${toAgentRows(result.items, p).map((r) => `    ${JSON.stringify(r)}`).join('\n')}`);
   else {
     failed++;
     if (result) console.log(`  rows refused: ${result.errors.join('; ')}`);
   }
 }
+// A how-to question: a plain-text answer (rows only if they help), from the quicker model unless one is picked.
+await answerCase('Question', { mode: 'question', request: 'How do I make the player jump higher and fall more slowly?', project: projectSlice(p, { frame: level, registry }) });
+// Explain the coin rows made above (or, if they failed, a hand-made row) and the Player's movement settings.
+const explainItems = coinItems || convertAgentRows({ rows: [{ type: 'event', conditions: [{ object: 'Player', code: 'overlaps', params: { other: 'Coin' } }], actions: [{ object: 'Coin', code: 'destroy' }] }] }, p, { sheetEvents: level.events }).items;
+await answerCase('Explain rows', { mode: 'explain', request: 'Explain this.', project: explainRowsSlice(p, explainItems, { frame: level, registry }) });
+await answerCase('Explain movement', { mode: 'explain', request: 'Explain these movement settings.', project: explainMovementSlice(p, byName('Player'), { frame: level, registry }) },
+  (a) => (/jump|gravity/i.test(a) ? '' : 'does not mention jump or gravity'));
 process.exit(failed ? 1 : 0);

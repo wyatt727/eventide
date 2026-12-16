@@ -8,6 +8,10 @@ import { openDialog } from './ui/dialogs.js';
 import { createPlayer } from '../runtime/player.js';
 import { createTouchControls, wantsTouchControls } from '../runtime/touch-controls.js';
 import { formatNumber } from '../runtime/index.js';
+import {
+  PLATFORM_PRESETS, presetValues, matchingPreset, tunableFields, tunableObjects, movementConf, clampField,
+  applyLive, tuneChanges, applyToProject, jumpHeight,
+} from './tune-core.js';
 
 let current = null;
 
@@ -76,6 +80,149 @@ async function preview(frameIndex = null) {
   const canFullscreen = !!(document.fullscreenEnabled && HTMLElement.prototype.requestFullscreen);
   const fullBtn = canFullscreen ? h('button', { class: 'icon-btn', title: 'Full screen', 'aria-label': 'Full screen', dataset: { act: 'fullscreen' }, onclick: () => toggleFullscreen() }, icon('fullscreen', 16)) : null;
 
+  // Tune while it runs: movement numbers change in the running game right away. Keep writes them to the project as
+  // one undo step; Revert puts back the numbers the game started with. The pure part is in tune-core.js.
+  const tuned = new Map(); // objectId -> { original: { key: n }, values: { key: n } }
+  let tuneId = '';
+  const tuneEl = h('div', { class: 'preview-tune hidden', dataset: { noLongpress: '' }, 'aria-label': 'Tune movement' });
+  const tuneBtn = h('button', { class: 'icon-btn', title: 'Tune movement while it runs (T)', 'aria-label': 'Tune movement', 'aria-pressed': 'false', dataset: { act: 'tune' }, onclick: () => toggleTune() }, icon('sliders', 16));
+  let tuneUi = null; // the live parts of the panel: { rows: Map(key -> { row, range, num }), presets, note, keep, revert, jump }
+
+  function toggleTune(show) {
+    const v = show === undefined ? tuneEl.classList.contains('hidden') : !!show;
+    if (v) renderTune();
+    tuneEl.classList.toggle('hidden', !v);
+    tuneBtn.classList.toggle('on', v);
+    tuneBtn.setAttribute('aria-pressed', v ? 'true' : 'false');
+    if (player) requestAnimationFrame(() => player && player.fit());
+  }
+
+  function tuneEntry(id) {
+    let e = tuned.get(id);
+    if (!e) {
+      const conf = movementConf(player.rt.project.objects[id]);
+      const original = Object.fromEntries(tunableFields(conf.type).map((f) => [f.key, Number(conf[f.key]) || 0]));
+      e = { type: conf.type, original, values: { ...original } };
+      tuned.set(id, e);
+    }
+    return e;
+  }
+
+  const pendingTune = () => [...tuned].filter(([, e]) => Object.keys(tuneChanges(e.original, e.values)).length);
+
+  function renderTune() {
+    clear(tuneEl);
+    tuneUi = null;
+    if (!player || !player.rt) {
+      tuneEl.appendChild(h('p', { class: 'muted small' }, 'The game is still starting.'));
+      return;
+    }
+    const objs = tunableObjects(player.rt.project);
+    if (!objs.length) {
+      tuneEl.appendChild(h('p', { class: 'muted small' }, 'No object in this game has a movement with numbers to tune. Give an object a movement (Platform, Bouncing, Eight directions...) in its Properties first.'));
+      return;
+    }
+    if (!objs.some((o) => o.id === tuneId)) {
+      const live = new Set((player.rt.instances || []).filter((i) => !i.dead && i.def).map((i) => i.def.id));
+      const pick = objs.find((o) => live.has(o.id) && o.type === 'platform') || objs.find((o) => live.has(o.id)) || objs[0];
+      tuneId = pick.id;
+    }
+    const obj = objs.find((o) => o.id === tuneId);
+    const e = tuneEntry(tuneId);
+    const sel = h('select', { class: 'input', 'aria-label': 'Object to tune', dataset: { tune: 'object' }, onchange: () => { tuneId = sel.value; renderTune(); } },
+      objs.map((o) => h('option', { value: o.id, selected: o.id === tuneId }, `${o.name} (${o.movementName})`)));
+    const rows = new Map();
+    const fieldEls = tunableFields(obj.type).map((f) => {
+      const range = h('input', { type: 'range', min: f.min, max: f.max, step: f.step, value: e.values[f.key], 'aria-label': f.label, dataset: { tuneKey: f.key } });
+      const num = h('input', { type: 'number', class: 'input', min: f.min, max: f.max, step: f.step, value: e.values[f.key], inputMode: 'numeric', 'aria-label': `${f.label} number`, dataset: { tuneNum: f.key } });
+      range.addEventListener('input', () => { num.value = range.value; setTune({ [f.key]: Number(range.value) }); });
+      num.addEventListener('change', () => { const v = clampField(f, num.value); num.value = v; range.value = v; setTune({ [f.key]: v }); });
+      const was = h('span', { class: 'tune-was muted' });
+      const row = h('div', { class: 'tune-row', dataset: { key: f.key } }, h('span', { class: 'tune-label' }, h('span', null, f.label), was), range, num);
+      rows.set(f.key, { row, range, num, was });
+      return row;
+    });
+    const presets = obj.type === 'platform'
+      ? h('div', { class: 'tune-presets' }, h('span', { class: 'muted small' }, 'Feel:'),
+        PLATFORM_PRESETS.map((p) => h('button', { class: 'btn small', title: p.hint, dataset: { preset: p.id }, onclick: () => setTune(presetValues('platform', p.id), true) }, p.name)))
+      : null;
+    const jump = obj.type === 'platform' ? h('div', { class: 'tune-jump muted small' }) : null;
+    const note = h('div', { class: 'tune-note muted small' });
+    const revert = h('button', { class: 'btn', dataset: { tune: 'revert' }, title: 'Put back the numbers the game started with', onclick: revertTune }, 'Revert');
+    const keep = h('button', { class: 'btn primary', dataset: { tune: 'keep' }, title: 'Write these numbers into the project (one undo step)', onclick: keepTune }, 'Keep');
+    tuneEl.append(
+      h('div', { class: 'tune-head' }, h('b', null, 'Tune'), sel),
+      presets, jump, ...fieldEls, note,
+      h('div', { class: 'tune-foot' }, revert, keep));
+    tuneUi = { rows, presets, note, keep, revert, jump };
+    refreshTune();
+  }
+
+  // Update the panel after a change without rebuilding it (a slider being dragged keeps working).
+  function refreshTune() {
+    if (!tuneUi) return;
+    const e = tuned.get(tuneId);
+    if (!e) return;
+    for (const [key, r] of tuneUi.rows) {
+      const changed = Number(e.values[key]) !== Number(e.original[key]);
+      r.row.classList.toggle('changed', changed);
+      r.was.textContent = changed ? `was ${e.original[key]}` : '';
+      if (Number(r.range.value) !== Number(e.values[key])) r.range.value = e.values[key];
+      if (Number(r.num.value) !== Number(e.values[key])) r.num.value = e.values[key];
+    }
+    if (tuneUi.presets) {
+      const cur = matchingPreset(e.type, e.values);
+      for (const b of tuneUi.presets.querySelectorAll('[data-preset]')) b.classList.toggle('on', b.dataset.preset === cur);
+    }
+    if (tuneUi.jump) {
+      const jh = jumpHeight(e.values);
+      tuneUi.jump.textContent = jh === null ? 'No gravity: jumps never come down.' : `A full jump goes about ${jh} px high.`;
+    }
+    const pending = pendingTune();
+    const n = pending.reduce((sum, [, x]) => sum + Object.keys(tuneChanges(x.original, x.values)).length, 0);
+    tuneUi.note.textContent = n
+      ? `${n} change${n === 1 ? '' : 's'} not kept yet${pending.length > 1 ? ` (${pending.length} objects)` : ''}. Keep writes ${n === 1 ? 'it' : 'them'} into the project; Revert puts the starting numbers back.`
+      : 'Changes show in the game right away.';
+    tuneUi.keep.disabled = !n;
+    tuneUi.revert.disabled = !n;
+  }
+
+  function setTune(values, fromPreset = false) {
+    if (!player || !values) return;
+    const e = tuneEntry(tuneId);
+    const fields = tunableFields(e.type);
+    const clean = {};
+    for (const [k, v] of Object.entries(values)) {
+      const f = fields.find((x) => x.key === k);
+      if (f) clean[k] = clampField(f, v);
+    }
+    Object.assign(e.values, clean);
+    applyLive(player.rt, tuneId, clean);
+    refreshTune();
+    if (fromPreset && paused === false) player.canvas.focus();
+  }
+
+  function keepTune() {
+    const list = pendingTune();
+    if (!list.length || !app.project) return;
+    const names = list.map(([id]) => (app.project.objects[id] || {}).name).filter(Boolean);
+    app.commit(`Tune movement: ${names.join(', ')}`, (p) => {
+      for (const [id, e] of list) applyToProject(p, id, tuneChanges(e.original, e.values));
+    });
+    for (const [, e] of list) e.original = { ...e.values };
+    app.status(`Kept the tuned numbers for ${names.join(', ')}. Undo takes them back.`);
+    refreshTune();
+  }
+
+  function revertTune() {
+    for (const [id, e] of pendingTune()) {
+      e.values = { ...e.original };
+      if (player) applyLive(player.rt, id, e.original);
+    }
+    refreshTune();
+    app.status('Put the starting numbers back.');
+  }
+
   function togglePad(show) {
     if (!player) return;
     if (!pad) {
@@ -132,7 +279,7 @@ async function preview(frameIndex = null) {
 
   const tools = h('div', { class: 'preview-tools' },
     h('button', { class: 'icon-btn', title: 'Restart (R)', 'aria-label': 'Restart', dataset: { act: 'restart' }, onclick: restart }, icon('restart', 16)),
-    pauseBtn, stepBtn, h('span', { class: 'sep' }), muteBtn, debugBtn, padBtn, fullBtn, h('span', { class: 'sep' }), statusEl,
+    pauseBtn, stepBtn, h('span', { class: 'sep' }), muteBtn, debugBtn, padBtn, tuneBtn, fullBtn, h('span', { class: 'sep' }), statusEl,
     h('span', { class: 'spacer' }),
     h('span', { class: 'muted small preview-hint' }, touchUI ? 'Use the on-screen pad and buttons, or tap the game.' : 'Click the game to give it the keyboard.'));
 
@@ -145,9 +292,10 @@ async function preview(frameIndex = null) {
     closeOnBackdrop: false,
     // Escape belongs to the game while it has the keyboard; click outside the game (or the X) to close.
     ignoreEscape: (e) => !!(player && e.target === player.canvas && !paused),
-    content: h('div', { style: { display: 'contents' } }, tools, stage, debug),
+    content: h('div', { style: { display: 'contents' } }, tools, h('div', { class: 'preview-main' }, stage, tuneEl), debug),
     buttons: [],
     onClose: () => {
+      if (pendingTune().length) app.status('Closed without keeping the tuned movement numbers (the project is unchanged).', 'warn');
       if (pad) pad.destroy();
       pad = null;
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -171,6 +319,7 @@ async function preview(frameIndex = null) {
     else if (e.key === 'n' || e.key === 'N') stepBtn.click();
     else if (e.key === 'r' || e.key === 'R') restart();
     else if (e.key === 'm' || e.key === 'M') toggleMute();
+    else if (e.key === 't' || e.key === 'T') toggleTune();
   };
   dlg.el.addEventListener('keydown', onToolKey);
 

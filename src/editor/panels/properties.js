@@ -12,6 +12,7 @@ import { renameObject, objectNameProblem, objectUsage, deleteObject } from '../o
 import { setInstanceScale } from '../frame-resize.js';
 import { objectGroupList, groupsOfObject, setMembership } from '../object-groups.js';
 import { groupBadge } from '../events/columns.js';
+import { PLATFORM_PRESETS, presetValues, matchingPreset } from '../tune-core.js';
 
 const same = (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -266,6 +267,17 @@ function mount(body) {
       });
       const content = h('div', null, h('div', { class: 'props-field' }, h('label', { class: 'field-label' }, 'Movement'), select),
         mv && mv.description ? h('div', { class: 'mv-desc' }, mv.description) : null);
+      if (curType === 'platform') {
+        // Feel presets (1.7): one click sets speed, acceleration, gravity, jump and fall speed together.
+        const cur = matchingPreset('platform', mergedMovement(def));
+        content.appendChild(h('div', { class: 'props-field mv-presets' }, h('label', { class: 'field-label' }, 'Feel'),
+          h('div', { class: 'props-buttons' }, PLATFORM_PRESETS.map((pr) => h('button', {
+            class: ['btn', 'small', cur === pr.id && 'on'], type: 'button', title: pr.hint, dataset: { preset: pr.id },
+            onclick: () => commit(`Movement feel: ${pr.name}`, (pp) => {
+              pp.objects[id].movement = { ...(pp.objects[id].movement || { type: 'platform' }), ...presetValues('platform', pr.id) };
+            }, { rerender: true }),
+          }, pr.name)))));
+      }
       if (mv && mv.schema && mv.schema.length) {
         const merged = mergedMovement(def);
         content.appendChild(buildForm(mv.schema, merged, (key, v, opts) => {
@@ -280,6 +292,11 @@ function mount(body) {
             setPath(m, key, v);
           }, { merge: `obj.${id}.mv.${key}`, rerender: !(opts && opts.live) && mv.schema.some((f) => typeof f.visible === 'function') });
         }));
+      }
+      if (mv && curType !== 'static') {
+        content.appendChild(buttons(['Explain (AI)', 'help', () => app.call('explainMovement', id), {
+          action: 'explain-movement', title: 'What each number does and which one to change for a different feel (AI, counts one toward the daily limit)',
+        }]));
       }
       root.appendChild(section('Movement', content, { id: 'props.obj.movement' }));
     }

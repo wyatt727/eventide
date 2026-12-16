@@ -2,7 +2,9 @@
 // where a plain-English request becomes event rows. The rows are checked by core.js, shown as an ordinary-looking
 // preview, and only land in the project when the person presses Accept or Edit, as one undo step. Accepted
 // rows are plain rows: nothing marks them as made by the agent. The Model and Effort pickers fill themselves from the
-// server's GET /agent/status (its config allowlists), so adding a model is a config change, not a rebuild.
+// server's GET /agent/status (its config allowlists), so adding a model is a config change, not a rebuild. Auto (the
+// default) lets the server pick: its default model for rows, its fast model for questions and Explain. A request that
+// reads as a question ("how do I add a double jump?") is sent in question mode and gets a plain-text answer.
 import '../styles/agent.css';
 import { app } from '../app.js';
 import { h, clear } from '../dom.js';
@@ -13,8 +15,8 @@ import { describeCondition, describeAction, targetName } from '../events/describ
 import { targetIcon } from '../events/columns.js';
 import * as ops from '../events/ops.js';
 import { sheetOwner } from '../events/sheet.js';
-import { projectSlice, applyAdditions, describeAdditions, eventCount, LIMITS } from './core.js';
-import { askAgent, getKey, setKey, checkKey, getChoice, setChoice } from './client.js';
+import { projectSlice, applyAdditions, describeAdditions, eventCount, isQuestion, answerBlocks, LIMITS } from './core.js';
+import { askAgent, getKey, setKey, checkKey, getChoice, setChoice, migrateChoice } from './client.js';
 
 const EXAMPLE = 'When the player touches a coin, destroy the coin and add 1 to score';
 const EFFORT_NAMES = { none: 'No thinking', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' };
@@ -74,6 +76,17 @@ function answeredEl(calls, tag = 'span') {
   return t ? h(tag, { class: 'agent-answered' }, t) : null;
 }
 
+/** "Answered by ..." for other panels (Explain). */
+export const answeredLine = (calls) => answeredEl(calls);
+
+/** A plain-text answer as paragraphs and lists (text nodes only, never HTML). */
+export function answerEl(text, cls = 'agent-answer') {
+  return h('div', { class: cls },
+    ...answerBlocks(text).map((b) => (b.type === 'p'
+      ? h(b.heading ? 'h4' : 'p', null, b.text)
+      : h(b.type, null, ...b.items.map((t) => h('li', null, t))))));
+}
+
 function usageText(calls) {
   const u = calls.map((c) => c.usage).filter(Boolean);
   if (!u.length) return '';
@@ -86,7 +99,10 @@ function build() {
   parts.input = h('textarea', {
     class: 'input agent-input', rows: 2, maxLength: LIMITS.request, placeholder: `Describe what should happen, for example: ${EXAMPLE}`,
     'aria-label': 'What should the new events do?',
-    oninput: (e) => { state.request = e.target.value; },
+    oninput: (e) => {
+      state.request = e.target.value;
+      renderGo();
+    },
     onkeydown: (e) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
         e.preventDefault();
@@ -95,7 +111,8 @@ function build() {
       e.stopPropagation(); // keep editor shortcuts (Delete, Insert, Ctrl+Z) out of the text box
     },
   });
-  parts.go = h('button', { class: 'btn small primary', type: 'button', dataset: { action: 'agent-go' }, onclick: () => run() }, icon('sparkle', 13), 'Make rows');
+  parts.goText = h('span', null, 'Make rows');
+  parts.go = h('button', { class: 'btn small primary', type: 'button', dataset: { action: 'agent-go' }, onclick: () => run() }, icon('sparkle', 13), parts.goText);
   parts.stop = h('button', { class: 'btn small', type: 'button', hidden: true, dataset: { action: 'agent-stop' }, onclick: () => state.abort && state.abort.abort() }, 'Stop');
   parts.keyBtn = h('button', {
     class: 'btn small', type: 'button', dataset: { action: 'agent-key' }, title: 'The access key for the agent box (kept in this browser only)',
@@ -105,7 +122,7 @@ function build() {
   const savePick = () => setChoice({ model: parts.model.value, effort: parts.effort.value });
   parts.model = h('select', { class: 'input agent-select', 'aria-label': 'Model', dataset: { action: 'agent-model' }, onchange: savePick });
   parts.effort = h('select', { class: 'input agent-select', 'aria-label': 'Thinking effort', dataset: { action: 'agent-effort' }, onchange: savePick });
-  parts.pick = h('span', { class: 'agent-pick', hidden: true, title: 'Which model answers and how hard it thinks. Remembered in this browser.' },
+  parts.pick = h('span', { class: 'agent-pick', hidden: true, title: 'Which model answers and how hard it thinks. Auto: the server picks (a quicker model for questions and Explain). Remembered in this browser.' },
     h('label', null, h('span', null, 'Model'), parts.model),
     h('label', null, h('span', null, 'Effort'), parts.effort));
   parts.status = h('span', { class: 'agent-status', role: 'status', 'aria-live': 'polite' });
@@ -114,7 +131,7 @@ function build() {
   box = h('section', { class: 'agent-box', hidden: true, 'aria-label': 'Agent box: make events from a description' },
     h('div', { class: 'agent-head' },
       h('span', { class: 'agent-title' }, icon('sparkle', 14), 'Ask AI'),
-      h('span', { class: 'agent-hint' }, 'Describe events in plain words. You see the rows before anything changes.'),
+      h('span', { class: 'agent-hint' }, 'Describe events in plain words, or ask a question. You see the rows before anything changes.'),
       h('button', { class: 'icon-btn', type: 'button', title: 'How the box works', 'aria-label': 'How the box works', onclick: () => app.call('openHelp', 'agentBox') }, icon('help', 14)),
       parts.close),
     h('div', { class: 'agent-ask' }, parts.input,
@@ -124,14 +141,21 @@ function build() {
   window.__eventideAgent = {
     open: () => toggle(true),
     isOpen: () => state.open,
-    state: () => ({ open: state.open, busy: state.busy, status: state.status, preview: !!state.preview, accepted: !!state.accepted, errors: state.preview ? state.preview.result.errors : [], options: state.options }),
+    state: () => ({
+      open: state.open, busy: state.busy, status: state.status, preview: !!state.preview, accepted: !!state.accepted,
+      errors: state.preview ? state.preview.result.errors : [], answer: state.preview ? state.preview.result.answer || '' : '',
+      mode: state.preview ? state.preview.mode : '', options: state.options, pick: currentPick(),
+    }),
   };
 }
 
 // ---------------------------------------------------------------- the Model and Effort pickers
 function setOptions(s) {
   const ok = s && Array.isArray(s.models) && s.models.length && Array.isArray(s.efforts) && s.efforts.length;
-  state.options = ok ? { models: s.models, efforts: s.efforts, defaultModel: s.defaultModel, defaultEffort: s.defaultEffort } : null;
+  state.options = ok ? {
+    models: s.models, efforts: s.efforts, defaultModel: s.defaultModel, defaultEffort: s.defaultEffort,
+    fastModel: s.fastModel || s.defaultModel, fastEffort: s.fastEffort || s.defaultEffort,
+  } : null;
   renderPick();
 }
 
@@ -157,18 +181,45 @@ function renderPick() {
   if (!o || parts.pickFor === o) return; // rebuild only when the server's lists change, so an open list stays open
   parts.pickFor = o;
   const saved = getChoice();
-  const model = o.models.some((m) => m.id === saved.model) ? saved.model : o.defaultModel;
-  const effort = o.efforts.includes(saved.effort) ? saved.effort : o.defaultEffort;
-  const mark = (on, text) => (on ? `${text} (default)` : text);
-  clear(parts.model).append(...o.models.map((m) => h('option', { value: m.id, selected: m.id === model }, mark(m.id === o.defaultModel, m.label || m.id))));
-  clear(parts.effort).append(...o.efforts.map((e) => h('option', { value: e, selected: e === effort }, mark(e === o.defaultEffort, effortName(e)))));
+  const choice = migrateChoice(saved, o);
+  if (saved.v !== 2) setChoice(choice);
+  const model = o.models.some((m) => m.id === choice.model) ? choice.model : '';
+  const effort = o.efforts.includes(choice.effort) ? choice.effort : '';
+  const label = (id) => {
+    const m = o.models.find((x) => x.id === id);
+    return m ? m.label || m.id : id;
+  };
+  const autoModel = o.fastModel && o.fastModel !== o.defaultModel ? `Auto (${label(o.defaultModel)}; ${label(o.fastModel)} for questions)` : `Auto (${label(o.defaultModel)})`;
+  const autoEffort = o.fastEffort && o.fastEffort !== o.defaultEffort
+    ? `Auto (${effortName(o.defaultEffort)}; ${effortName(o.fastEffort)} for questions)` : `Auto (${effortName(o.defaultEffort)})`;
+  clear(parts.model).append(h('option', { value: '', selected: !model }, autoModel), ...o.models.map((m) => h('option', { value: m.id, selected: m.id === model }, m.label || m.id)));
+  clear(parts.effort).append(h('option', { value: '', selected: !effort }, autoEffort), ...o.efforts.map((e) => h('option', { value: e, selected: e === effort }, effortName(e))));
   parts.model.value = model;
   parts.effort.value = effort;
 }
 
-/** What to ask for: the picked model and effort, or nothing (the server's defaults) when the pickers are hidden. */
+/** What to ask for: the picked model and effort ('' = Auto, left to the server). */
 function picked() {
-  return state.options ? { model: parts.model.value, effort: parts.effort.value } : {};
+  if (state.options && parts.model) return { model: parts.model.value, effort: parts.effort.value };
+  const c = getChoice();
+  return c.v === 2 ? { model: c.model, effort: c.effort } : {};
+}
+
+/** The model and effort picked in the Ask AI box (for Explain too). */
+export const currentPick = () => picked();
+
+/** Open the Ask AI box with its key panel showing (Explain without a key sends people here). */
+export function openAgentKey() {
+  state.keyOpen = true;
+  if (['events', 'eventlist'].includes(app.view)) toggle(true);
+  else {
+    app.setView('events');
+    requestAnimationFrame(() => toggle(true));
+  }
+}
+
+function renderGo() {
+  if (parts.goText) parts.goText.textContent = isQuestion(state.request) ? 'Ask' : 'Make rows';
 }
 
 function renderKeyPanel() {
@@ -267,6 +318,14 @@ function renderPreview() {
   const pv = state.preview;
   if (!pv) return;
   const { result } = pv;
+  if (result.answer) {
+    parts.preview.append(h('div', { class: 'agent-answer-box' },
+      answerEl(result.answer),
+      result.rowsDropped && result.rowsDropped.length ? h('p', { class: 'agent-note' }, 'It also suggested rows, but they did not fit this project, so they were left out.') : null,
+      h('div', { class: 'agent-prevhead' }, answeredEl(pv.calls),
+        result.ok ? null : h('button', { class: 'btn small', type: 'button', dataset: { action: 'agent-clear' }, onclick: () => { state.preview = null; setStatus(''); render(); } }, icon('x', 13), 'Clear'))));
+    if (!result.ok) return;
+  }
   if (!result.ok) {
     const box2 = h('div', { class: 'agent-problems' });
     if (result.empty && !result.errors.length) {
@@ -311,6 +370,7 @@ function render() {
     b.setAttribute('aria-expanded', state.open ? 'true' : 'false');
   }
   if (parts.input.value !== state.request) parts.input.value = state.request;
+  renderGo();
   parts.go.disabled = state.busy;
   parts.go.hidden = state.busy;
   parts.stop.hidden = !state.busy;
@@ -354,6 +414,7 @@ async function run() {
   if (!app.project || !f) return;
   const owner = sheetOwner();
   const sel = ops.selectedItems();
+  const mode = isQuestion(request) ? 'question' : 'rows';
   const slice = projectSlice(app.project, {
     frame: app.frame, ownerId: owner ? owner.id : null,
     focusGroupId: sel.length === 1 && sel[0].type === 'group' ? sel[0].id : null,
@@ -366,15 +427,16 @@ async function run() {
   render();
   try {
     const r = await askAgent({
-      request, slice, project: app.project, ownerId: owner ? owner.id : null, sheetEvents: f.events, ...picked(),
+      request, slice, project: app.project, ownerId: owner ? owner.id : null, sheetEvents: f.events, ...picked(), mode,
       signal: state.abort.signal, onStatus: (t) => setStatus(t),
     });
     if (key !== sheetKey()) {
       setStatus('You switched to other events while waiting, so the answer was dropped. Ask again here.', 'error');
     } else {
-      state.preview = { result: r.result, calls: r.calls, request };
+      state.preview = { result: r.result, calls: r.calls, request, mode };
       const left = typeof r.remaining === 'number' ? ` ${r.remaining} left today.` : '';
-      setStatus(r.ok ? `Check the rows, then Accept.${left}` : r.result.empty ? `No rows.${left}` : `Not usable.${left}`, r.ok ? '' : 'error');
+      if (r.result.answer) setStatus(r.ok ? `Answered, with rows to check.${left}` : `Answered.${left}`);
+      else setStatus(r.ok ? `Check the rows, then Accept.${left}` : r.result.empty ? `No rows.${left}` : `Not usable.${left}`, r.ok ? '' : 'error');
     }
   } catch (e) {
     if (e && e.name === 'AbortError') setStatus('Stopped.');

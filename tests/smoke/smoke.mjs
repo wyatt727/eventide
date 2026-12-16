@@ -373,8 +373,8 @@ async function main() {
       document.querySelector('.help-dlg [data-topic="about"]').click();
       return document.querySelector('.help-dlg .help-body').innerText;
     });
-    check('About says 1.6', /Eventide 1\.6/.test(aboutText), aboutText.slice(0, 40));
-    check('What\'s new lists the 1.6 changes first', newsText.indexOf('What\'s new in 1.6') === 0 && /Ask AI/.test(newsText) && /What's new in 1\.5/.test(newsText), newsText.slice(0, 40));
+    check('About says 1.7', /Eventide 1\.7/.test(aboutText), aboutText.slice(0, 40));
+    check('What\'s new lists the 1.7 changes first', newsText.indexOf('What\'s new in 1.7') === 0 && /Explain/.test(newsText) && /What's new in 1\.6/.test(newsText), newsText.slice(0, 40));
     check('What\'s new still lists the 1.5 changes', /Object events/.test(newsText) && /Clone object/.test(newsText) && /What's new in 1\.4/.test(newsText));
     check('What\'s new still lists the 1.3 changes', /What's new in 1\.3/.test(newsText) && /Event templates/.test(newsText) && /Box select/.test(newsText) && /Lasso/.test(newsText));
     check('What\'s new still lists the 1.2 changes', /What's new in 1\.2/.test(newsText) && /Keep proportions/.test(newsText) && /canvas size/i.test(newsText));
@@ -1203,11 +1203,11 @@ async function main() {
       effort: document.querySelector('[data-action="agent-effort"]').value,
     });
     const apick = await aq.evaluate(pickState);
-    check('Model and Effort pickers fill from the server, with its defaults picked', !apick.hidden && apick.models.join() === 'Sonnet 5.5,Opus 5.5 (default)' && apick.efforts.join() === 'none,low,medium,high,xhigh,max' && apick.model === 'claude-opus-5-5' && apick.effort === 'high', JSON.stringify(apick));
+    check('Model and Effort pickers fill from the server and start on Auto (the server\'s defaults)', !apick.hidden && apick.models.join() === 'Auto (Opus 5.5),Sonnet 5.5,Opus 5.5' && apick.efforts.join() === ',none,low,medium,high,xhigh,max' && apick.model === '' && apick.effort === '', JSON.stringify(apick));
     await aq.selectOption('[data-action="agent-model"]', 'claude-sonnet-5-5');
     await aq.selectOption('[data-action="agent-effort"]', 'low');
     const achoice = await aq.evaluate(() => localStorage.getItem('eventide.agentChoice'));
-    check('the model and effort pick is remembered in this browser', achoice === JSON.stringify({ model: 'claude-sonnet-5-5', effort: 'low' }), achoice);
+    check('the model and effort pick is remembered in this browser', achoice === JSON.stringify({ model: 'claude-sonnet-5-5', effort: 'low', v: 2 }), achoice);
     await aq.click('[data-action="agent-go"]');
     await aq.waitForSelector('[data-action="agent-accept"]', { timeout: 5000 });
     const apv = await aq.evaluate(() => ({
@@ -1268,7 +1268,372 @@ async function main() {
     check('after a reload the box opens with the remembered model and effort', apick2.model === 'claude-sonnet-5-5' && apick2.effort === 'low', JSON.stringify(apick2));
     await aq.close();
 
-    const errs = consoleErrors.filter(Boolean);
+    // ---------------------------------------------------------------- 1.7: questions, Explain, Tune, Save, the server, Share, cell drag (server mocked)
+    const vq = await ctx.newPage();
+    watch(vq, 'v1.7');
+    const seen7 = { agent: [], projects: [], shares: [] };
+    const store7 = { projects: new Map(), shares: new Map(), n: 0 };
+    await vq.addInitScript(() => {
+      localStorage.setItem('eventide.agentKey', 'smoke-key-123');
+      localStorage.removeItem('eventide.agentChoice');
+      window.__saved = [];
+      window.__picks = 0;
+      // A stand-in for the File System Access API (the real one opens a system dialog).
+      const handle = {
+        kind: 'file', name: 'mine.eventide.json',
+        queryPermission: async () => 'granted', requestPermission: async () => 'granted',
+        createWritable: async () => {
+          let buf = '';
+          return { write: async (t) => { buf += typeof t === 'string' ? t : await new Response(t).text(); }, close: async () => { window.__saved.push(buf); } };
+        },
+        getFile: async () => new File([window.__saved[window.__saved.length - 1] || '{}'], 'mine.eventide.json'),
+      };
+      window.showSaveFilePicker = async () => { window.__picks++; return handle; };
+      window.showOpenFilePicker = async () => [handle];
+    });
+    const json7 = (route, status, data) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) });
+    await vq.route('**/eventide/api/agent/status', (route) => json7(route, 200, {
+      ok: true, enabled: true, model: 'claude-opus-5-5', effort: 'high', dailyCap: 50, usedToday: 3, remaining: 47, perMinute: 6, timeoutSeconds: 180,
+      models: [{ id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' }],
+      efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultModel: 'claude-opus-5-5', defaultEffort: 'high', fastModel: 'claude-sonnet-5-5', fastEffort: 'medium',
+    }));
+    await vq.route('**/eventide/api/agent', (route) => {
+      const body = JSON.parse(route.request().postData() || '{}');
+      seen7.agent.push(body);
+      const model = body.model || (body.mode ? 'claude-sonnet-5-5' : 'claude-opus-5-5');
+      let reply;
+      if (body.mode === 'question') reply = { answer: 'Raise **Jump strength** in Properties > Movement.\n\n- For a floatier jump, lower Gravity.\n- For a snappier one, raise it.' };
+      else if (body.mode === 'explain' && body.project.explain.movement) reply = { answer: `Jump strength (${body.project.explain.movement.settings.find((s) => s.key === 'jump').value}) sets how high it jumps.\n\n1. For a higher jump, raise it to 65.` };
+      else if (body.mode === 'explain') reply = { answer: /question about it/.test(body.request) ? 'Yes: every time the frame starts.' : 'This row plays a sound when the frame starts.' };
+      else reply = { rows: [], note: 'unexpected' };
+      json7(route, 200, { ok: true, text: JSON.stringify(reply), usage: { input_tokens: 30, output_tokens: 60 }, model, modelLabel: model === 'claude-sonnet-5-5' ? 'Sonnet 5.5' : 'Opus 5.5', effort: body.effort || (body.mode ? 'medium' : 'high'), seconds: 0.8, remaining: 47 - seen7.agent.length });
+    });
+    await vq.route('**/eventide/api/projects**', (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname.replace(/^.*\/api\//, '');
+      const body = req.postData() ? JSON.parse(req.postData()) : null;
+      seen7.projects.push({ method: req.method(), path, body, key: req.headers()['x-eventide-key'] || '' });
+      const m = /^projects(?:\/([\w-]+))?(\/versions(?:\/(\d+))?)?$/.exec(path);
+      const id = m && m[1];
+      const p = id ? store7.projects.get(id) : null;
+      if (path === 'projects' && req.method() === 'GET') {
+        return json7(route, 200, { ok: true, projects: [...store7.projects.values()].map((x) => ({ id: x.id, name: x.name, created: x.created, updated: x.updated, size: x.size, versions: x.versions.length })), used: 4000, quota: 50 * 1048576, maxProjects: 50, maxProjectBytes: 8 * 1048576, maxShares: 20, maxShareBytes: 15 * 1048576 });
+      }
+      if (path === 'projects' && req.method() === 'POST') {
+        const n = ++store7.n;
+        const np = { id: `p${n}smoke`, name: body.name, created: 1000 + n, updated: 1000 + n, size: JSON.stringify(body.project).length, project: body.project, versions: [] };
+        store7.projects.set(np.id, np);
+        return json7(route, 200, { ok: true, id: np.id, name: np.name, updated: np.updated, size: np.size, versions: 0 });
+      }
+      if (!p) return json7(route, 404, { error: 'There is no such project on the server.' });
+      if (m[2] && !m[3]) return json7(route, 200, { ok: true, id, name: p.name, updated: p.updated, size: p.size, versions: p.versions.map((v, i) => ({ v: i + 1, at: v.at, size: v.size })) });
+      if (m[3]) { const v = p.versions[Number(m[3]) - 1]; return json7(route, 200, { ok: true, id, name: p.name, updated: v.at, current: p.updated, version: v.at, project: v.project }); }
+      if (req.method() === 'GET') return json7(route, 200, { ok: true, id, name: p.name, updated: p.updated, current: p.updated, version: null, project: p.project });
+      if (req.method() === 'DELETE') { store7.projects.delete(id); return json7(route, 200, { ok: true, id }); }
+      if (req.method() === 'PUT') {
+        if (body.base !== p.updated && !body.force) return json7(route, 409, { error: 'This project was saved on the server from somewhere else since you opened it.', conflict: true, updated: p.updated });
+        p.versions.push({ at: p.updated, size: p.size, project: p.project });
+        Object.assign(p, { name: body.name, project: body.project, updated: p.updated + 100, size: JSON.stringify(body.project).length });
+        return json7(route, 200, { ok: true, id, name: p.name, updated: p.updated, size: p.size, versions: p.versions.length });
+      }
+      return json7(route, 405, { error: 'Not allowed.' });
+    });
+    await vq.route('**/eventide/api/shares**', (route) => {
+      const req = route.request();
+      const path = new URL(req.url()).pathname.replace(/^.*\/api\//, '');
+      const body = req.postData() ? JSON.parse(req.postData()) : null;
+      seen7.shares.push({ method: req.method(), path, id: (body && body.id) || null, size: body && body.html ? body.html.length : 0, head: body && body.html ? body.html.slice(0, 300) : '' });
+      if (path === 'shares' && req.method() === 'GET') return json7(route, 200, { ok: true, shares: [...store7.shares.values()], used: 4000, quota: 50 * 1048576, maxProjects: 50, maxProjectBytes: 8 * 1048576, maxShares: 20, maxShareBytes: 15 * 1048576 });
+      if (path === 'shares' && req.method() === 'POST') {
+        const n = ++store7.n;
+        const sid = body.id && store7.shares.has(body.id) ? body.id : `s${'k3Xq9'.repeat(4)}${n}`;
+        const prev = store7.shares.get(sid);
+        const s = { id: sid, name: body.name, created: prev ? prev.created : 2000 + n, updated: 2000 + n, size: body.html.length, url: `play/${sid}` };
+        store7.shares.set(sid, s);
+        return json7(route, 200, { ok: true, ...s });
+      }
+      const sid = path.split('/')[1];
+      if (req.method() === 'DELETE' && store7.shares.has(sid)) { store7.shares.delete(sid); return json7(route, 200, { ok: true, id: sid }); }
+      return json7(route, 404, { error: 'There is no such shared game.' });
+    });
+    await vq.goto(`${process.env.EVENTIDE_URL || `${base}/eventide/`}?sample`);
+    await vq.waitForFunction(() => window.__eventideReady === true && window.Eventide.app.project && window.Eventide.app.project.name === 'Lantern Hop', null, { timeout: 15000 });
+    const statusText = () => vq.$eval('.statusbar .status-text', (el) => el.textContent);
+    const app7 = (fn, arg) => vq.evaluate(fn, arg);
+
+    // questions
+    await app7(() => { const { app } = window.Eventide; app.setFrame(1); app.setView('eventlist'); });
+    await vq.waitForSelector('[data-action="agent-toggle"]', { timeout: 5000 });
+    await vq.click('[data-action="agent-toggle"]');
+    await vq.waitForSelector('.agent-pick:not([hidden])', { timeout: 3000 });
+    const vpick = await app7(() => ({ models: [...document.querySelectorAll('[data-action="agent-model"] option')].map((o) => o.textContent), model: document.querySelector('[data-action="agent-model"]').value, effort: document.querySelector('[data-action="agent-effort"]').value, efforts: [...document.querySelectorAll('[data-action="agent-effort"] option')].map((o) => o.textContent) }));
+    check('the pickers start on Auto, which names the server default and the quick model for questions', vpick.model === '' && vpick.effort === '' && vpick.models[0] === 'Auto (Opus 5.5; Sonnet 5.5 for questions)' && /^Auto \(High; Medium for questions\)$/i.test(vpick.efforts[0]), JSON.stringify(vpick));
+    const vBefore = await app7(() => ({ json: JSON.stringify(window.Eventide.app.project), hist: window.Eventide.app.history.length }));
+    await vq.fill('.agent-input', 'How do I make the hero jump higher?');
+    await vq.click('[data-action="agent-go"]');
+    await vq.waitForSelector('.agent-answer-box .agent-answer', { timeout: 5000 });
+    const vans = await app7(() => ({ text: document.querySelector('.agent-answer-box').innerText, items: document.querySelectorAll('.agent-answer-box li').length, html: document.querySelector('.agent-answer-box .agent-answer').innerHTML, accept: !!document.querySelector('[data-action="agent-accept"]'), json: JSON.stringify(window.Eventide.app.project), hist: window.Eventide.app.history.length }));
+    const vq1 = seen7.agent[0];
+    check('a how-to question is sent in question mode, with no model or effort (Auto)', vq1 && vq1.mode === 'question' && !('model' in vq1) && !('effort' in vq1), JSON.stringify(vq1 && { mode: vq1.mode, model: vq1.model, effort: vq1.effort }));
+    check('the answer shows as plain text with its list, says who answered, and changes nothing', /Raise Jump strength in Properties > Movement\./.test(vans.text) && vans.items === 2 && !/\*\*|<strong|<b>|<script/.test(vans.html) && /Sonnet 5\.5/.test(vans.text) && !vans.accept && vans.json === vBefore.json && vans.hist === vBefore.hist, vans.text.slice(0, 240));
+
+    // Explain: rows
+    await app7(() => window.Eventide.app.setView('events'));
+    await vq.waitForSelector('tr[data-id="ev_03s"] .evg-num', { timeout: 5000 });
+    const exOff = await vq.$eval('[data-action="explain"]', (b) => b.disabled);
+    await vq.click('tr[data-id="ev_03s"] .evg-num');
+    await vq.waitForFunction(() => !document.querySelector('[data-action="explain"]').disabled, null, { timeout: 2000 }).catch(() => {});
+    const exOn = await vq.$eval('[data-action="explain"]', (b) => !b.disabled);
+    check('Explain in the event toolbar is enabled once rows are selected', exOff === true && exOn === true, JSON.stringify({ exOff, exOn }));
+    await vq.click('[data-action="explain"]');
+    await vq.waitForSelector('.explain-dlg .explain-out .agent-answer', { timeout: 5000 });
+    const vex = await app7(() => ({ title: document.querySelector('.explain-dlg .dlg-title').textContent, text: document.querySelector('.explain-dlg .explain-out').innerText, meta: document.querySelector('.explain-dlg .explain-meta').innerText }));
+    const vx1 = seen7.agent[seen7.agent.length - 1];
+    check('Explain sends the selected row in explain mode and shows the answer', vx1.mode === 'explain' && vx1.project.explain.rows.length === 1 && JSON.stringify(vx1.project.explain.rows).includes('play_sound') && /1 event/.test(vex.title) && /plays a sound/.test(vex.text) && /left today/.test(vex.meta) && /Sonnet 5\.5/.test(vex.meta), JSON.stringify(vex));
+    await vq.fill('.explain-dlg .explain-input', 'does it play every time?');
+    await vq.click('.explain-dlg [data-action="explain-ask"]');
+    await vq.waitForFunction(() => document.querySelectorAll('.explain-dlg .explain-out .agent-answer').length === 2, null, { timeout: 5000 });
+    const vx2 = seen7.agent[seen7.agent.length - 1];
+    check('a follow-up in the Explain window asks again about the same rows', vx2.mode === 'explain' && /does it play every time\?/.test(vx2.request) && JSON.stringify(vx2.project.explain) === JSON.stringify(vx1.project.explain), vx2.request);
+    await vq.click('.explain-dlg .dlg-foot .btn');
+    await vq.waitForTimeout(80);
+
+    // Explain: movement, and the Feel presets in Properties
+    await app7(() => { const { app } = window.Eventide; app.setView('frame'); app.select({ kind: 'object', objectId: 'obj_00r', instances: [] }); });
+    await vq.waitForSelector('[data-action="explain-movement"]', { timeout: 5000 });
+    const feel0 = await app7(() => ({ presets: [...document.querySelectorAll('.mv-presets [data-preset]')].map((b) => b.dataset.preset), mv: JSON.stringify(window.Eventide.app.project.objects.obj_00r.movement), hist: window.Eventide.app.history.length }));
+    await vq.click('.mv-presets [data-preset="floaty"]');
+    await vq.waitForTimeout(80);
+    const feel1 = await app7(() => { const { app } = window.Eventide; return { mv: app.project.objects.obj_00r.movement, label: app.history[app.history.length - 1].label, hist: app.history.length, on: [...document.querySelectorAll('.mv-presets .on')].map((b) => b.dataset.preset) }; });
+    check('Properties > Movement has Feel presets; Floaty sets the numbers in one undo step', feel0.presets.join() === 'default,floaty,snappy,heavy' && feel1.mv.gravity === 10 && feel1.mv.jump === 38 && feel1.mv.type === 'platform' && feel1.hist === feel0.hist + 1 && feel1.label === 'Movement feel: Floaty' && feel1.on.join() === 'floaty', JSON.stringify({ feel0, feel1 }));
+    await app7(() => window.Eventide.app.undo());
+    const feel2 = await app7(() => JSON.stringify(window.Eventide.app.project.objects.obj_00r.movement));
+    check('Undo puts the movement numbers back', feel2 === feel0.mv, feel2);
+    await vq.waitForSelector('[data-action="explain-movement"]', { timeout: 3000 });
+    await vq.click('[data-action="explain-movement"]');
+    await vq.waitForSelector('.explain-dlg .explain-out .agent-answer', { timeout: 5000 });
+    const vxm = seen7.agent[seen7.agent.length - 1];
+    const vxmText = await vq.$eval('.explain-dlg .explain-out', (el) => el.innerText);
+    check('Explain on a movement sends its settings with their values and shows the answer', vxm.mode === 'explain' && vxm.project.explain.movement.type === 'platform' && vxm.project.explain.movement.object === 'Hero' && vxm.project.explain.movement.settings.some((s) => s.key === 'gravity' && typeof s.value === 'number') && !vxm.project.rows && /Jump strength \(\d+\) sets how high/.test(vxmText), vxmText.slice(0, 200));
+    await vq.click('.explain-dlg .dlg-foot .btn');
+    await vq.waitForTimeout(80);
+    check('every Explain and question counted as one request', seen7.agent.length === 4, String(seen7.agent.length));
+
+    // Tune while it runs
+    await app7(() => window.Eventide.app.setFrame(1));
+    await vq.keyboard.press('F7');
+    await vq.waitForSelector('.preview-dlg[data-running="1"]', { timeout: 10000 });
+    await vq.click('[data-act="tune"]');
+    await vq.waitForSelector('.preview-tune:not(.hidden) [data-tune="object"]', { timeout: 3000 });
+    await vq.selectOption('[data-tune="object"]', 'obj_00r');
+    await vq.waitForSelector('.preview-tune [data-tune-key="jump"]', { timeout: 3000 });
+    const liveMv = () => app7(() => {
+      const rt = window.__eventidePlayer.rt;
+      const inst = rt.instances.find((i) => !i.dead && i.def && i.def.id === 'obj_00r');
+      return { jump: rt.project.objects.obj_00r.movement.jump, gravity: rt.project.objects.obj_00r.movement.gravity, inst: inst && inst.mv && inst.mv.conf ? inst.mv.conf.jump : null, proj: window.Eventide.app.project.objects.obj_00r.movement.jump, hist: window.Eventide.app.history.length };
+    });
+    const t0 = await liveMv();
+    await vq.$eval('[data-tune-key="jump"]', (el) => { el.value = '70'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    const t1 = await liveMv();
+    const t1ui = await app7(() => ({ changed: !!document.querySelector('.tune-row[data-key="jump"].changed'), num: document.querySelector('[data-tune-num="jump"]').value, keep: document.querySelector('[data-tune="keep"]').disabled, note: document.querySelector('.tune-note').textContent, jump: (document.querySelector('.tune-jump') || {}).textContent || '' }));
+    check('Tune: a slider changes the running game right away and not the project', t1.jump === 70 && t1.proj === t0.proj && t1.hist === t0.hist && t1ui.changed && t1ui.num === '70' && !t1ui.keep && /1 change not kept/.test(t1ui.note) && /about \d+ px high/.test(t1ui.jump), JSON.stringify({ t0, t1, t1ui }));
+    await vq.click('.tune-presets [data-preset="heavy"]');
+    const t2 = await liveMv();
+    const t2on = await app7(() => [...document.querySelectorAll('.tune-presets .on')].map((b) => b.dataset.preset).join());
+    check('Tune: a Feel preset sets several numbers at once', t2.gravity === 40 && t2.jump === 62 && t2on === 'heavy', JSON.stringify({ t2, t2on }));
+    await vq.click('[data-tune="revert"]');
+    const t3 = await liveMv();
+    check('Tune: Revert puts the starting numbers back', t3.jump === t0.jump && t3.gravity === t0.gravity && t3.hist === t0.hist, JSON.stringify(t3));
+    await vq.$eval('[data-tune-key="jump"]', (el) => { el.value = '70'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await vq.click('[data-tune="keep"]');
+    const t4 = await liveMv();
+    const t4label = await app7(() => window.Eventide.app.history[window.Eventide.app.history.length - 1].label);
+    check('Tune: Keep writes the numbers into the project as one undo step', t4.proj === 70 && t4.hist === t0.hist + 1 && t4label === 'Tune movement: Hero' && /Kept the tuned numbers for Hero/.test(await statusText()), JSON.stringify({ t4, t4label }));
+    await vq.click('[data-act="restart"]');
+    await vq.waitForTimeout(150);
+    const t5 = await liveMv();
+    check('Tune: the tuned numbers stay after Restart', t5.jump === 70, JSON.stringify(t5));
+    await app7(() => window.Eventide.app.call('closePreview'));
+    await vq.waitForTimeout(80);
+    await app7(() => window.Eventide.app.undo());
+    const t6 = await liveMv().catch(() => null);
+    const t6proj = await app7(() => window.Eventide.app.project.objects.obj_00r.movement.jump);
+    check('Undo takes the kept numbers back out', t6proj === t0.proj, String(t6proj) + (t6 ? '' : ''));
+
+    // Save and Save as
+    const fileMenu = await (async () => {
+      await vq.click('.menubar [data-menu="file"]');
+      await vq.waitForSelector('.menu[role="menu"]', { timeout: 3000 });
+      const t = await vq.$eval('.menu[role="menu"]', (m) => m.innerText);
+      await vq.keyboard.press('Escape');
+      return t;
+    })();
+    check('the File menu has Save, Save as, Save to the server, Projects on the server and Share', ['Save', 'Save as (download a copy)', 'Save to the server', 'Projects on the server...', 'Share a game link...'].every((l) => fileMenu.includes(l)) && /Ctrl\+S/.test(fileMenu), fileMenu.replace(/\s+/g, ' ').slice(0, 400));
+    await app7(() => window.Eventide.app.commit('Smoke edit', (p) => { p.objects.obj_00r.movement.jump = 55; }));
+    await vq.locator('body').press('Control+s');
+    await vq.waitForFunction(() => window.__saved.length === 1, null, { timeout: 3000 }).catch(() => {});
+    const sv1 = await app7(() => ({ n: window.__saved.length, picks: window.__picks, name: window.__saved[0] ? JSON.parse(window.__saved[0]).name : '', jump: window.__saved[0] ? JSON.parse(window.__saved[0]).objects.obj_00r.movement.jump : null, dirty: window.Eventide.app.dirty, file: window.Eventide.app.fileName, token: window.Eventide.app.origin && window.Eventide.app.origin.file }));
+    check('Save (Ctrl+S) asks once where to save, then writes the project file there', sv1.n === 1 && sv1.picks === 1 && sv1.name === 'Lantern Hop' && sv1.jump === 55 && !sv1.dirty && sv1.file === 'mine.eventide.json' && !!sv1.token && /Saved mine\.eventide\.json/.test(await statusText()), JSON.stringify(sv1));
+    await app7(() => window.Eventide.app.commit('Smoke edit 2', (p) => { p.objects.obj_00r.movement.jump = 56; }));
+    await app7(() => window.Eventide.app.run('save'));
+    await vq.waitForFunction(() => window.__saved.length === 2, null, { timeout: 3000 }).catch(() => {});
+    const sv2 = await app7(() => ({ n: window.__saved.length, picks: window.__picks, jump: window.__saved[1] ? JSON.parse(window.__saved[1]).objects.obj_00r.movement.jump : null }));
+    check('the next Save writes over the same file without asking', sv2.n === 2 && sv2.picks === 1 && sv2.jump === 56, JSON.stringify(sv2));
+    const [dl] = await Promise.all([vq.waitForEvent('download', { timeout: 5000 }), vq.locator('body').press('Control+Shift+S')]);
+    const sv3 = await app7(() => ({ n: window.__saved.length, picks: window.__picks, file: window.Eventide.app.fileName }));
+    check('Save as (Ctrl+Shift+S) downloads a copy and leaves the open file alone', /\.eventide\.json$/.test(dl.suggestedFilename()) && sv3.n === 2 && sv3.picks === 1 && sv3.file === 'mine.eventide.json', JSON.stringify({ name: dl.suggestedFilename(), ...sv3 }));
+    await vq.waitForTimeout(300);
+    const auto7 = await app7(async () => {
+      const KEY = 'eventide.autosave.v1';
+      let rec = localStorage.getItem(KEY);
+      if (!rec && localStorage.getItem(`${KEY}.where`) === 'idb') {
+        rec = await new Promise((resolve) => {
+          const req = indexedDB.open('eventide', 1);
+          req.onsuccess = () => {
+            const r = req.result.transaction('kv', 'readonly').objectStore('kv').get(KEY);
+            r.onsuccess = () => resolve(r.result || null);
+            r.onerror = () => resolve(null);
+          };
+          req.onerror = () => resolve(null);
+        });
+      }
+      const o = rec ? (typeof rec === 'string' ? JSON.parse(rec) : rec) : null;
+      return o ? { origin: o.origin || null } : null;
+    });
+    check('the autosave remembers which file the project is saved to', !!(auto7 && auto7.origin && auto7.origin.file === sv1.token), auto7 ? JSON.stringify(auto7.origin) : 'no autosave in localStorage');
+
+    // the server: save, conflict, list, open, delete
+    await app7(() => window.Eventide.app.run('saveServer'));
+    await vq.waitForFunction(() => window.Eventide.app.origin.server && window.Eventide.app.origin.server.id, null, { timeout: 3000 }).catch(() => {});
+    const sp1 = seen7.projects.find((r) => r.method === 'POST');
+    const so1 = await app7(() => ({ origin: window.Eventide.app.origin.server, dirty: window.Eventide.app.dirty }));
+    check('Save to the server creates a project under the access key', sp1 && sp1.key === 'smoke-key-123' && sp1.body.project.name === 'Lantern Hop' && so1.origin && so1.origin.id === 'p1smoke' && !so1.dirty && /Saved "Lantern Hop" to the server/.test(await statusText()), JSON.stringify({ so1, status: await statusText() }));
+    store7.projects.get('p1smoke').updated += 7; // saved from another tab meanwhile
+    await app7(() => { window.Eventide.app.commit('Smoke edit 3', (p) => { p.objects.obj_00r.movement.jump = 57; }); window.Eventide.app.run('saveServer'); });
+    await vq.waitForSelector('.dlg:has(.dlg-title:text-is("Changed on the server")) .dlg-foot .btn.primary', { timeout: 3000 });
+    await vq.click('.dlg:has(.dlg-title:text-is("Changed on the server")) .dlg-foot .btn.primary');
+    await vq.waitForFunction(() => window.Eventide.app.origin.server && window.Eventide.app.origin.server.updated > 1001, null, { timeout: 3000 }).catch(() => {});
+    const puts = seen7.projects.filter((r) => r.method === 'PUT');
+    check('saving over a copy changed elsewhere asks first, then saves with force (the old one is kept as a version)', puts.length === 2 && puts[0].body.base === 1001 && !puts[0].body.force && puts[1].body.force === true && store7.projects.get('p1smoke').versions.length === 1 && store7.projects.get('p1smoke').project.objects.obj_00r.movement.jump === 57, JSON.stringify(puts.map((p) => ({ base: p.body.base, force: p.body.force }))));
+    await app7(() => window.Eventide.app.run('serverProjects'));
+    await vq.waitForSelector('.cloud-dlg [data-cloud="projects"] .cloud-row', { timeout: 3000 });
+    const pl = await app7(() => ({ rows: [...document.querySelectorAll('[data-cloud="projects"] .cloud-row')].map((r) => r.innerText.replace(/\s+/g, ' ')), usage: document.querySelector('.cloud-dlg .cloud-usage').textContent, versions: !!document.querySelector('[data-cloud="versions"]') }));
+    check('Projects on the server lists it as open now, with its older version', pl.rows.length === 1 && /Lantern Hop/.test(pl.rows[0]) && /open now/.test(pl.rows[0]) && /1 older version/.test(pl.rows[0]) && pl.versions && /1 of 50 projects/.test(pl.usage), JSON.stringify(pl));
+    store7.projects.get('p1smoke').project = { ...store7.projects.get('p1smoke').project, name: 'Lantern Hop (server copy)' };
+    await vq.click('[data-cloud="projects"] [data-cloud="open"]');
+    await vq.waitForFunction(() => window.Eventide.app.project.name === 'Lantern Hop (server copy)', null, { timeout: 3000 }).catch(() => {});
+    const op1 = await app7(() => ({ name: window.Eventide.app.project.name, origin: window.Eventide.app.origin, dialogs: document.querySelectorAll('.cloud-dlg').length, dirty: window.Eventide.app.dirty }));
+    check('Open loads the server copy and remembers where it came from', op1.name === 'Lantern Hop (server copy)' && op1.origin.server && op1.origin.server.id === 'p1smoke' && !op1.origin.file && op1.dialogs === 0 && !op1.dirty, JSON.stringify(op1));
+    await app7(() => window.Eventide.app.run('serverProjects'));
+    await vq.waitForSelector('[data-cloud="projects"] [data-cloud="delete"]', { timeout: 3000 });
+    await vq.click('[data-cloud="projects"] [data-cloud="delete"]');
+    await vq.waitForSelector('.dlg:has(.dlg-title:text-is("Delete from the server")) .dlg-foot .btn.primary', { timeout: 3000 });
+    await vq.click('.dlg:has(.dlg-title:text-is("Delete from the server")) .dlg-foot .btn.primary');
+    await vq.waitForSelector('[data-cloud="projects"] .cloud-empty', { timeout: 3000 }).catch(() => {});
+    const del1 = await app7(() => ({ empty: !!document.querySelector('[data-cloud="projects"] .cloud-empty'), origin: window.Eventide.app.origin.server || null }));
+    check('Delete removes it from the server after asking', del1.empty && !del1.origin && store7.projects.size === 0 && seen7.projects.some((r) => r.method === 'DELETE'), JSON.stringify(del1));
+    await vq.click('.cloud-dlg .dlg-foot .btn');
+    await vq.waitForTimeout(60);
+
+    // Share
+    await app7(() => window.Eventide.app.run('share'));
+    await vq.waitForSelector('.cloud-dlg [data-cloud="publish"]', { timeout: 3000 });
+    await vq.click('.cloud-dlg [data-cloud="publish"]');
+    await vq.waitForSelector('.cloud-dlg [data-cloud="link"]', { timeout: 20000 });
+    const sh1 = await app7(() => ({ link: document.querySelector('[data-cloud="link"]').value, rel: document.querySelector('[data-cloud="open-link"]').getAttribute('rel'), target: document.querySelector('[data-cloud="open-link"]').getAttribute('target'), share: window.Eventide.app.origin.share, rows: document.querySelectorAll('[data-cloud="shares"] .cloud-row').length, msg: document.querySelector('.cloud-dlg .cloud-msg').textContent }));
+    const shPost = seen7.shares.find((s) => s.method === 'POST');
+    check('Share publishes the one-file game and shows its private link', shPost && shPost.size > 20000 && /<!doctype html/i.test(shPost.head) && !shPost.id && /\/eventide\/play\/sk3Xq9/.test(sh1.link) && sh1.share && sh1.link.endsWith(sh1.share) && sh1.rel === 'noopener noreferrer' && sh1.target === '_blank' && sh1.rows === 1 && /Published/.test(sh1.msg), JSON.stringify({ size: shPost && shPost.size, ...sh1 }));
+    await vq.click('.cloud-dlg [data-cloud="publish"]');
+    await vq.waitForFunction(() => /Updated/.test(document.querySelector('.cloud-dlg .cloud-msg').textContent), null, { timeout: 20000 }).catch(() => {});
+    const sh2 = await app7(() => ({ link: document.querySelector('[data-cloud="link"]').value, rows: document.querySelectorAll('[data-cloud="shares"] .cloud-row').length }));
+    const shPosts = seen7.shares.filter((s) => s.method === 'POST');
+    check('publishing again updates the same link', shPosts.length === 2 && shPosts[1].id === sh1.share && sh2.link === sh1.link && sh2.rows === 1, JSON.stringify({ ids: shPosts.map((s) => s.id), ...sh2 }));
+    await vq.click('.cloud-dlg [data-cloud="unshare"]');
+    await vq.waitForSelector('.dlg:has(.dlg-title:text-is("Unshare")) .dlg-foot .btn.primary', { timeout: 3000 });
+    await vq.click('.dlg:has(.dlg-title:text-is("Unshare")) .dlg-foot .btn.primary');
+    await vq.waitForSelector('[data-cloud="shares"] .cloud-empty', { timeout: 3000 }).catch(() => {});
+    const sh3 = await app7(() => ({ empty: !!document.querySelector('[data-cloud="shares"] .cloud-empty'), share: window.Eventide.app.origin.share || null, link: !!document.querySelector('[data-cloud="link"]') }));
+    check('Unshare takes the link down after asking', sh3.empty && !sh3.share && !sh3.link && store7.shares.size === 0, JSON.stringify(sh3));
+    await vq.click('.cloud-dlg .dlg-foot .btn');
+    await vq.waitForTimeout(60);
+
+    // drag and drop between event grid cells
+    await app7(() => { const { app } = window.Eventide; app.setFrame(1); app.setView('events'); });
+    await vq.waitForSelector('tr[data-id="ev_049"] td.evg-cell[data-col="obj_00r"]', { timeout: 5000 });
+    if (await app7(() => window.__eventideAgent && window.__eventideAgent.isOpen())) await vq.click('[data-action="agent-toggle"]');
+    const cell = (ev, col) => `tr[data-id="${ev}"] td.evg-cell[data-col="${col}"]`;
+    const mid = async (sel) => {
+      const b = await vq.locator(sel).boundingBox();
+      return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
+    };
+    const acts7 = (ev, col) => app7(([e, c]) => {
+      const find = (evs) => { for (const x of evs) { if (x.id === e) return x; if (x.events) { const y = find(x.events); if (y) return y; } } return null; };
+      const it = find(window.Eventide.app.frame.events);
+      return it.actions.filter((a) => (a.objectId || '') === c).map((a) => ({ id: a.id, code: a.code, objectId: a.objectId }));
+    }, [ev, col]);
+    async function dragCell(from, to, { cancel = false } = {}) {
+      await vq.locator(to).scrollIntoViewIfNeeded();
+      await vq.locator(from).scrollIntoViewIfNeeded();
+      const a = await mid(from);
+      const b = await mid(to);
+      await vq.mouse.move(a.x, a.y);
+      await vq.mouse.down();
+      await vq.mouse.move(a.x + 6, a.y + 4, { steps: 2 });
+      await vq.mouse.move(b.x, b.y, { steps: 8 });
+      const seenMid = await app7((sel) => ({ ghost: !!document.querySelector('.evg-cell-ghost'), label: (document.querySelector('.evg-ghost-label') || {}).textContent || '', target: document.querySelector(sel).className }), to);
+      if (cancel) await vq.keyboard.press('Escape');
+      await vq.mouse.up();
+      await vq.waitForTimeout(80);
+      return seenMid;
+    }
+    const histLen = () => app7(() => window.Eventide.app.history.length);
+    const h0 = await histLen();
+    const src0 = await acts7('ev_049', 'obj_00r');
+    const d1 = await dragCell(cell('ev_049', 'obj_00r'), cell('ev_03y', 'obj_00r'));
+    const d1after = await acts7('ev_03y', 'obj_00r');
+    const d1src = await acts7('ev_049', 'obj_00r');
+    const d1label = await app7(() => window.Eventide.app.history[window.Eventide.app.history.length - 1].label);
+    check('cell drag: a ghost check mark follows the pointer and the empty target lights up', d1.ghost && d1.label === 'Copy here' && /drop-ok/.test(d1.target), JSON.stringify(d1));
+    check('cell drag: dropping a checked cell copies its actions there (the source keeps its own), one undo step', d1after.map((a) => a.code).join() === src0.map((a) => a.code).join() && d1after.every((a, i) => a.id !== src0[i].id) && JSON.stringify(d1src) === JSON.stringify(src0) && (await histLen()) === h0 + 1 && d1label === 'Copy actions to Hero' && !(await app7(() => !!document.querySelector('.evg-cell-ghost'))), JSON.stringify({ d1after, d1label }));
+    await app7(() => window.Eventide.app.undo());
+    check('cell drag: Undo takes the copy back out', (await acts7('ev_03y', 'obj_00r')).length === 0 && (await histLen()) === h0);
+    await vq.waitForSelector(cell('ev_04v', 'obj_00v'), { timeout: 3000 });
+    const d2 = await dragCell(cell('ev_049', 'obj_00r'), cell('ev_04v', 'obj_00v'));
+    const d2after = await acts7('ev_04v', 'obj_00v');
+    const d2status = await statusText();
+    check('cell drag: onto another object, the copies are retargeted and what it can\'t take is skipped with a note', d2.label === 'Replace these actions (1 skipped)' && d2after.map((a) => a.code).join() === 'add_value' && d2after[0].objectId === 'obj_00v' && /Copied 1 action from Hero to Lantern \(replacing 1\)/.test(d2status) && /Skipped 1/.test(d2status) && /Platform movement/.test(d2status), JSON.stringify({ d2, d2after, d2status }));
+    await app7(() => window.Eventide.app.undo());
+    const h1 = await histLen();
+    await vq.waitForSelector(cell('ev_03l', 'obj_014'), { timeout: 3000 });
+    const d3 = await dragCell(cell('ev_03s', 'sound'), cell('ev_03l', 'obj_014'));
+    const d3status = await statusText();
+    check('cell drag: when nothing fits, the drop is refused with a reason', d3.label === 'Can\'t drop here' && /drop-no/.test(d3.target) && (await histLen()) === h1 && /Can't copy that to Score/.test(d3status) && /Sound column/.test(d3status), JSON.stringify({ d3, d3status }));
+    const d4 = await dragCell(cell('ev_03l', 'obj_00r'), cell('ev_049', 'obj_00r'));
+    const d4after = await acts7('ev_049', 'obj_00r');
+    const d4label = await app7(() => window.Eventide.app.history[window.Eventide.app.history.length - 1].label);
+    check('cell drag: an empty cell dropped on a checked one clears it (one undo step)', d4.label === 'Clear these actions' && d4after.length === 0 && d4label === 'Clear actions' && (await histLen()) === h1 + 1, JSON.stringify({ d4, d4after, d4label }));
+    await app7(() => window.Eventide.app.undo());
+    const h2 = await histLen();
+    await vq.waitForSelector(cell('ev_049', 'obj_00r'), { timeout: 3000 });
+    const d5 = await dragCell(cell('ev_049', 'obj_00r'), cell('ev_03y', 'obj_00r'), { cancel: true });
+    const d5status = await statusText();
+    check('cell drag: Esc cancels and nothing changes', d5.ghost && (await histLen()) === h2 && (await acts7('ev_03y', 'obj_00r')).length === 0 && /Drag cancelled/.test(d5status) && !(await app7(() => !!document.querySelector('.evg-cell-ghost'))), JSON.stringify({ d5status }));
+    await dragCell(cell('ev_049', 'obj_00r'), cell('ev_049', 'obj_00r'));
+    check('cell drag: dropping a cell on itself does nothing', (await histLen()) === h2 && (await acts7('ev_049', 'obj_00r')).length === 2);
+    await vq.waitForTimeout(500); // past the click guard after a drag
+    const c1 = await mid(cell('ev_049', 'obj_00r'));
+    await vq.mouse.move(c1.x, c1.y);
+    await vq.mouse.down();
+    await vq.mouse.move(c1.x + 2, c1.y + 1);
+    await vq.mouse.up();
+    await vq.waitForSelector('.menu[role="menu"]', { timeout: 2000 }).catch(() => {});
+    const clickMenu = await app7(() => [...document.querySelectorAll('.menu[role="menu"]')].map((m) => m.innerText).join(' | '));
+    check('cell drag: a click (a wobble of a few px) still opens the cell', clickMenu.length > 0 && (await histLen()) === h2, clickMenu.replace(/\s+/g, ' ').slice(0, 160));
+    await vq.keyboard.press('Escape');
+    await vq.close();
+
+    // The 1.7 check saves over a copy changed elsewhere on purpose: the browser logs that 409 answer.
+    const errs = consoleErrors.filter((m) => m && !/^v1\.7: Failed to load resource: .*409 \(Conflict\)/.test(m));
     check('no console errors or failed requests', errs.length === 0, errs.slice(0, 5).join(' | '));
     await ctx.close();
   } finally {

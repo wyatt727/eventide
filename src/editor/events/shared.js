@@ -15,6 +15,7 @@ import * as ops from './ops.js';
 import { sheetOwner, setSheet } from './sheet.js';
 import { hasObjectEvents, objectEventCount } from '../../runtime/index.js';
 import { agentToolbarButton } from '../agent/ui.js';
+import { explainToolbarButton, explainMenuItem } from '../agent/explain.js';
 
 const EVENT_VIEWS = new Set(['events', 'eventlist']);
 const inEventView = () => !!app.project && EVENT_VIEWS.has(app.view);
@@ -85,6 +86,7 @@ export function eventToolbar(kind) {
     tbtn('Comment', 'comment', 'New comment', () => app.run('events.newComment'), 'new-comment'),
     tbtn('Templates', 'template', 'Save rows as a template, or insert one you saved', (e) => showMenu(templateMenu(), { anchor: e.currentTarget }), 'templates'),
     agentToolbarButton(),
+    explainToolbarButton(),
     h('span', { class: 'sep' }),
     h('span', { class: 'label' }, 'Events of'), frameSel, back, note,
     h('span', { class: 'sep' }),
@@ -265,6 +267,7 @@ export function eventMenu(ev) {
     { label: allOff ? 'Enable' : 'Disable', icon: allOff ? 'eye' : 'eyeOff', shortcut: '', run: () => ops.setEnabled(ids, allOff) },
     { label: many ? 'Save rows as template...' : 'Save as template...', icon: 'template', run: () => app.call('saveTemplate', ops.selectedItems().map((i) => i.id)) },
     { label: 'Insert template below...', icon: 'template', run: () => app.call('insertTemplate', { afterId: ev.id }) },
+    explainMenuItem(),
     '-',
     { label: 'Copy', icon: 'copy', shortcut: 'Ctrl+C', run: () => ops.copyItems(null) },
     { label: 'Cut', icon: 'cut', shortcut: 'Ctrl+X', run: () => ops.copyItems(null, { cut: true }) },
@@ -360,6 +363,7 @@ export function groupMenu(g) {
     { label: 'Ungroup', run: () => ops.ungroup(g.id) },
     { label: 'Save as template...', icon: 'template', run: () => app.call('saveTemplate', ops.selectedItems().map((i) => i.id)) },
     { label: 'Insert template below...', icon: 'template', run: () => app.call('insertTemplate', { afterId: g.id }) },
+    explainMenuItem(),
     '-',
     { label: 'Copy', icon: 'copy', run: () => ops.copyItems(null) },
     { label: 'Cut', icon: 'cut', run: () => ops.copyItems(null, { cut: true }) },
@@ -378,6 +382,7 @@ export function commentMenu(c) {
     { label: 'Add comment above', icon: 'comment', run: () => ops.flowNewComment({ beforeId: c.id }) },
     { label: ops.selection.ids.size > 1 ? 'Save rows as template...' : 'Save as template...', icon: 'template', run: () => app.call('saveTemplate', ops.selectedItems().map((i) => i.id)) },
     { label: 'Insert template below...', icon: 'template', run: () => app.call('insertTemplate', { afterId: c.id }) },
+    explainMenuItem(),
     '-',
     { label: 'Copy', icon: 'copy', run: () => ops.copyItems(null) },
     { label: 'Cut', icon: 'cut', run: () => ops.copyItems(null, { cut: true }) },

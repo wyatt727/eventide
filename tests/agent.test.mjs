@@ -12,7 +12,9 @@ import { walkEvents } from '../src/runtime/util.js';
 import { buildAgentReference, EXAMPLES, EXAMPLE_SLICE, PARAM_TYPES } from '../src/editor/agent/reference.js';
 import {
   projectSlice, convertAgentRows, toAgentRows, parseAgentText, applyAdditions, describeAdditions, eventCount, LIMITS,
+  isQuestion, answerFromReply, answerBlocks, explainRowsSlice, explainMovementSlice,
 } from '../src/editor/agent/core.js';
+import { migrateChoice } from '../src/editor/agent/client.js';
 
 const root = new URL('../', import.meta.url);
 const pkg = JSON.parse(readFileSync(new URL('package.json', root), 'utf8'));
@@ -58,7 +60,7 @@ test('the reference docs match the registry (run npm run agent-doc after changin
   }
 });
 
-test('the reference lists every condition, action, function and parameter type, and stays around 10k tokens', () => {
+test('the reference lists every condition, action, function and parameter type, and stays around 15k tokens', () => {
   const doc = buildAgentReference(registry, { version });
   for (const d of [...registry.conditions.values(), ...registry.actions.values()]) {
     if (d.hidden) continue;
@@ -70,8 +72,9 @@ test('the reference lists every condition, action, function and parameter type, 
     }
   }
   for (const e of registry.expressions.values()) if (!e.hidden) assert.ok(doc.includes(`${e.name}(`), `missing ${e.name}()`);
-  // About 2.45 characters per Claude token here, so 30000 characters is about 12k tokens.
-  assert.ok(doc.length < 30000 && doc.length > 15000, `reference is ${doc.length} characters`);
+  // About 2.45 characters per Claude token here, so 37000 characters is about 15k tokens.
+  // 1.7 added the Modes, Answers and Movements sections (about 6.5k characters) for questions and Explain.
+  assert.ok(doc.length < 37000 && doc.length > 15000, `reference is ${doc.length} characters`);
 });
 
 test('the worked examples pass the same checks a real reply does', () => {
@@ -315,4 +318,105 @@ test('accepted rows run in the game: the coin example and the Self patrol exampl
   const full = play(true).rt;
   for (let i = 0; i < 5; i++) full.step();
   assert.equal(full.frameIndex, 2, 'no coins left: on to the next frame');
+});
+
+// ---------------------------------------------------------------- questions and Explain (1.7)
+test('isQuestion tells questions from requests for rows', () => {
+  for (const q of [
+    'how do I add a double jump?',
+    'What does Restrict actions do',
+    'please explain how gravity works',
+    'ok so why does my player fall through the floor',
+    'can you explain the jump settings',
+    'is there a way to make a timer',
+    'the coin does not disappear, any idea?',
+  ]) assert.ok(isQuestion(q), q);
+  for (const r of [
+    'when the player touches a coin, add 1 to score',
+    'can you add a double jump',
+    'make the hero jump higher',
+    'please add a lives counter',
+    '',
+    '   ',
+  ]) assert.equal(isQuestion(r), false, r);
+});
+
+test('answerFromReply takes the answer, else the note, else plain prose', () => {
+  assert.equal(answerFromReply(JSON.stringify({ answer: '  Raise Jump strength.  ', rows: [] })), 'Raise Jump strength.');
+  assert.equal(answerFromReply(JSON.stringify({ rows: [], note: 'Add a sound first.' })), 'Add a sound first.');
+  assert.equal(answerFromReply(JSON.stringify({ rows: [] })), '');
+  assert.equal(answerFromReply('```\nJust lower Gravity.\n```'), 'Just lower Gravity.');
+  assert.equal(answerFromReply('Lower Gravity to 12.'), 'Lower Gravity to 12.');
+  assert.equal(answerFromReply(JSON.stringify({ answer: 'x'.repeat(LIMITS.answer + 50) })).length, LIMITS.answer);
+});
+
+test('answerBlocks turns plain text into paragraphs and lists, and markdown into plain words', () => {
+  const blocks = answerBlocks('First **line**\ncontinues here.\n\n- one\n- `two`\n  more of two\n1. step\n2) next\n\n## Heading\n<b>not html</b>');
+  assert.deepEqual(blocks, [
+    { type: 'p', text: 'First line continues here.' },
+    { type: 'ul', items: ['one', 'two more of two'] },
+    { type: 'ol', items: ['step', 'next'] },
+    { type: 'p', text: 'Heading', heading: true },
+    { type: 'p', text: '<b>not html</b>' },
+  ]);
+  assert.deepEqual(answerBlocks(''), []);
+});
+
+test('a question reply with an answer and no rows is an answer, not a mistake', () => {
+  const ctx = exampleProject();
+  const r = convert({ answer: 'Lower Gravity in Properties > Movement.' }, ctx);
+  assert.equal(r.ok, false);
+  assert.ok(r.empty);
+  assert.deepEqual(r.errors, []);
+  assert.equal(r.answer, 'Lower Gravity in Properties > Movement.');
+  const withRows = convert({ ...EXAMPLES[0].answer, answer: 'These rows do it.' }, ctx);
+  assert.ok(withRows.ok);
+  assert.equal(withRows.answer, 'These rows do it.');
+  assert.ok(withRows.items.length > 0);
+  // Without an answer, missing rows are still an error.
+  assert.ok(convert({ note: 'hm' }, ctx).errors.length > 0);
+});
+
+test('explainRowsSlice sends the selected rows (at most explainItems) with the usual project slice', () => {
+  const ctx = exampleProject();
+  ctx.level.events.push(...convert(EXAMPLES[0].answer, ctx).items);
+  const items = ctx.level.events.filter((e) => e.type === 'event');
+  const slice = explainRowsSlice(ctx.p, items, { frame: ctx.level });
+  assert.ok(Array.isArray(slice.objects) && slice.objects.length);
+  assert.equal(slice.explain.rows.length, items.length);
+  assert.equal(slice.explain.truncated, undefined);
+  assert.ok(JSON.stringify(slice.explain.rows).includes('Coin'));
+  const many = Array.from({ length: LIMITS.explainItems + 5 }, () => items[0]);
+  const big = explainRowsSlice(ctx.p, many, { frame: ctx.level });
+  assert.equal(big.explain.rows.length, LIMITS.explainItems);
+  assert.equal(big.explain.truncated, true);
+});
+
+test('explainMovementSlice lists every movement setting with its value, range and default', () => {
+  const ctx = exampleProject();
+  const hero = newObjectDef('active', 'Hero');
+  hero.movement = { type: 'platform', jump: 65 };
+  ctx.p.objects[hero.id] = hero;
+  const slice = explainMovementSlice(ctx.p, hero, { frame: ctx.level });
+  assert.deepEqual(slice.editing, { kind: 'movement', object: 'Hero' });
+  assert.equal(slice.rows, undefined);
+  const mv = slice.explain.movement;
+  assert.equal(mv.type, 'platform');
+  assert.equal(mv.object, 'Hero');
+  const jump = mv.settings.find((s) => s.key === 'jump');
+  assert.equal(jump.value, 65);
+  assert.equal(jump.min, 0);
+  assert.equal(jump.max, 100);
+  assert.equal(jump.default, 50);
+  assert.equal(mv.settings.find((s) => s.key === 'gravity').value, 20);
+  assert.ok(mv.settings.some((s) => s.key === 'keys.left' && s.value === 'ArrowLeft'));
+  assert.ok(JSON.stringify(slice).length < 14000);
+});
+
+test('migrateChoice turns a 1.6 saved default into Auto and keeps real picks', () => {
+  const opts = { defaultModel: 'claude-opus-5-5', defaultEffort: 'high' };
+  assert.deepEqual(migrateChoice({ model: 'claude-opus-5-5', effort: 'xhigh', v: 1 }, opts), { model: '', effort: 'xhigh' });
+  assert.deepEqual(migrateChoice({ model: 'claude-sonnet-5-5', effort: 'high', v: 1 }, opts), { model: 'claude-sonnet-5-5', effort: '' });
+  assert.deepEqual(migrateChoice({ model: 'claude-opus-5-5', effort: 'high', v: 2 }, opts), { model: 'claude-opus-5-5', effort: 'high' });
+  assert.deepEqual(migrateChoice(null, opts), { model: '', effort: '' });
 });

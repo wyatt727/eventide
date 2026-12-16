@@ -910,6 +910,176 @@ async function main() {
       await ac.close();
     }
 
+    // ================================================================ 1.7 on a phone: answers, Explain, Tune, Save, the server, cell drag (server mocked)
+    {
+      const vc = await newContext(phone('iPhone 13'));
+      const vp = await vc.newPage();
+      watch(vp, 'iPhone 13 v1.7');
+      const cdp7 = await vc.newCDPSession(vp);
+      const vt = touchKit(vp, cdp7);
+      await vp.addInitScript(() => {
+        localStorage.setItem('eventide.agentKey', 'phone-key');
+        localStorage.removeItem('eventide.agentChoice');
+        // Phones have no File System Access API: Save downloads there.
+        delete window.showSaveFilePicker;
+        delete window.showOpenFilePicker;
+      });
+      const posts7 = [];
+      const json = (route, data) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
+      await vp.route('**/eventide/api/agent/status', (route) => json(route, {
+        ok: true, enabled: true, model: 'claude-opus-5-5', effort: 'high', dailyCap: 50, usedToday: 1, remaining: 49,
+        models: [{ id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }, { id: 'claude-opus-5-5', label: 'Opus 5.5' }],
+        efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultModel: 'claude-opus-5-5', defaultEffort: 'high', fastModel: 'claude-sonnet-5-5', fastEffort: 'medium',
+      }));
+      await vp.route('**/eventide/api/agent', (route) => {
+        const body = JSON.parse(route.request().postData() || '{}');
+        posts7.push(body);
+        const long = 'Each setting changes the feel a little. '.repeat(8).trim();
+        const answer = body.mode === 'question'
+          ? `Raise Jump strength in Properties > Movement.\n\n${long}\n\n- For a floatier jump, lower Gravity.\n- For a snappier one, raise it.`
+          : `Jump strength sets how high it jumps.\n\n${long}\n\n1. For a higher jump, raise it to 65.`;
+        json(route, { ok: true, text: JSON.stringify({ answer }), usage: { input_tokens: 30, output_tokens: 90 }, model: 'claude-sonnet-5-5', modelLabel: 'Sonnet 5.5', effort: 'medium', seconds: 0.7, remaining: 49 - posts7.length });
+      });
+      await vp.route('**/eventide/api/projects**', (route) => json(route, { ok: true, projects: [{ id: 'pphone1', name: 'A rather long project name for a phone screen', created: 1, updated: Date.now() - 3600e3, size: 123456, versions: 2 }], used: 123456, quota: 50 * 1048576, maxProjects: 50, maxProjectBytes: 8 * 1048576, maxShares: 20, maxShareBytes: 15 * 1048576 }));
+      await vp.route('**/eventide/api/shares**', (route) => json(route, { ok: true, shares: [], used: 123456, quota: 50 * 1048576, maxProjects: 50, maxProjectBytes: 8 * 1048576, maxShares: 20, maxShareBytes: 15 * 1048576 }));
+      await vp.goto(`${appUrl}${appUrl.includes('?') ? '&' : '?'}sample`);
+      await vp.waitForFunction(() => window.__eventideReady === true && window.Eventide.app.project && window.Eventide.app.project.name === 'Lantern Hop', null, { timeout: 15000 });
+
+      // a question's answer
+      await vp.evaluate(() => { const { app } = window.Eventide; app.setFrame(1); app.setView('eventlist'); });
+      await vp.waitForSelector('[data-action="agent-toggle"]', { timeout: 5000 });
+      await vp.evaluate(() => document.querySelector('[data-action="agent-toggle"]').scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+      await vt.tapSel('[data-action="agent-toggle"]');
+      await vp.waitForSelector('.agent-box:not([hidden]) .agent-input', { timeout: 3000 });
+      await vp.fill('.agent-input', 'how do I make the hero jump higher?');
+      await vt.tapSel('[data-action="agent-go"]');
+      await vp.waitForSelector('.agent-answer-box .agent-answer', { timeout: 5000 });
+      await vp.evaluate(() => document.querySelector('.agent-answer-box').scrollIntoView({ block: 'nearest' }));
+      const qa = await vp.evaluate(() => ({ box: rectOf('.agent-answer-box'), ov: overflowProbe(), mode: null }));
+      check('[iPhone 13] a question\'s answer fits the phone width', posts7[0] && posts7[0].mode === 'question' && qa.box && qa.box.x >= -1 && qa.box.right <= qa.box.W + 1 && qa.ov.scrolled === 0, `box ${qa.box ? Math.round(qa.box.w) : '?'} of ${qa.box ? qa.box.W : '?'}; ${qa.ov.count ? qa.ov.offenders.join(', ') : 'no overflow'}`);
+      await vt.tapSel('[data-action="agent-toggle"]');
+
+      // Explain on a phone
+      await vp.evaluate(() => window.Eventide.app.call('explainMovement', 'obj_00r'));
+      await vp.waitForSelector('.explain-dlg .explain-out .agent-answer', { timeout: 5000 });
+      await sleep(150);
+      const ex = await vp.evaluate(() => ({ dlg: rectOf('.explain-dlg'), x: rectOf('.explain-dlg .dlg-x'), input: rectOf('.explain-dlg .explain-input'), font: getComputedStyle(document.querySelector('.explain-dlg .explain-input')).fontSize, ov: overflowProbe() }));
+      const exT = await vp.evaluate(smallTargets, '.explain-dlg');
+      check('[iPhone 13] the Explain window fits the screen, with its close button on screen', inView(ex.dlg) && inView(ex.x) && ex.ov.scrolled === 0 && posts7[1] && posts7[1].mode === 'explain', `${Math.round(ex.dlg.w)}x${Math.round(ex.dlg.h)}`);
+      check('[iPhone 13] Explain buttons are at least 40px and its question box does not zoom the page', exT.small.length === 0 && ex.font === '16px', `${exT.total} targets${exT.small.length ? `; small: ${exT.small.slice(0, 4).join(', ')}` : ''}; font ${ex.font}`);
+      await vt.tap(ex.x.cx, ex.x.cy);
+      await sleep(150);
+
+      // projects on the server and Share: the dialogs fit
+      for (const [cmd, sel, name] of [['serverProjects', '[data-cloud="projects"] .cloud-row', 'Projects on the server'], ['share', '[data-cloud="publish"]', 'Share']]) {
+        await vp.evaluate((c) => window.Eventide.app.run(c), cmd);
+        await vp.waitForSelector(`.cloud-dlg ${sel}`, { timeout: 5000 });
+        await sleep(150);
+        const cd = await vp.evaluate(() => ({ dlg: rectOf('.cloud-dlg'), x: rectOf('.cloud-dlg .dlg-x'), ov: overflowProbe() }));
+        const cT = await vp.evaluate(smallTargets, '.cloud-dlg');
+        check(`[iPhone 13] the ${name} window fits the screen with 40px buttons`, inView(cd.dlg) && inView(cd.x) && cd.ov.scrolled === 0 && cT.small.length === 0, `${Math.round(cd.dlg.w)}x${Math.round(cd.dlg.h)}${cT.small.length ? `; small: ${cT.small.slice(0, 4).join(', ')}` : ''}${cd.ov.count ? `; ${cd.ov.offenders.join(', ')}` : ''}`);
+        await vt.tap(cd.x.cx, cd.x.cy);
+        await sleep(150);
+      }
+
+      // Save without the File System Access API downloads
+      const [pdl] = await Promise.all([vp.waitForEvent('download', { timeout: 5000 }), vp.evaluate(() => window.Eventide.app.run('save'))]);
+      check('[iPhone 13] Save downloads the project file where the browser can\'t write files', /\.eventide\.json$/.test(pdl.suggestedFilename()), pdl.suggestedFilename());
+
+      // Tune in the full-screen preview
+      await vp.evaluate(() => window.Eventide.app.setView('frame'));
+      await vt.tapSel('.compactbar [data-cmd="runApp"]');
+      await vp.waitForSelector('.preview-dlg[data-running="1"]', { timeout: 10000 });
+      await sleep(300);
+      await vt.tapSel('.preview-dlg [data-act="tune"]');
+      await vp.waitForSelector('.preview-tune:not(.hidden) [data-tune="keep"]', { timeout: 3000 });
+      await sleep(200);
+      const tn = await vp.evaluate(() => ({ panel: rectOf('.preview-tune'), canvas: rectOf('.preview-dlg canvas'), keep: rectOf('[data-tune="keep"]'), ov: overflowProbe(), id: document.querySelector('[data-tune="object"]').value }));
+      const tT = await vp.evaluate(smallTargets, '.preview-tune');
+      check('[iPhone 13] the Tune panel fits beside the game: both on screen, nothing wider than the phone', tn.panel && tn.panel.x >= -1 && tn.panel.right <= tn.panel.W + 1 && tn.canvas && tn.canvas.visible && tn.canvas.h > 80 && tn.ov.scrolled === 0, `panel ${tn.panel ? `${Math.round(tn.panel.w)}x${Math.round(tn.panel.h)}` : '?'}, game ${tn.canvas ? `${Math.round(tn.canvas.w)}x${Math.round(tn.canvas.h)}` : '?'}`);
+      check('[iPhone 13] Tune buttons and number boxes are at least 40px', tT.small.length === 0, `${tT.total} targets${tT.small.length ? `; small: ${tT.small.slice(0, 5).join(', ')}` : ''}`);
+      await vp.selectOption('[data-tune="object"]', 'obj_00r');
+      await vp.evaluate(() => document.querySelector('.tune-presets [data-preset="floaty"]').scrollIntoView({ block: 'nearest' }));
+      await vt.tapSel('.tune-presets [data-preset="floaty"]');
+      const tl = await vp.evaluate(() => ({ live: window.__eventidePlayer.rt.project.objects.obj_00r.movement.gravity, proj: window.Eventide.app.project.objects.obj_00r.movement.gravity }));
+      await vp.evaluate(() => document.querySelector('[data-tune="keep"]').scrollIntoView({ block: 'nearest' }));
+      await vt.tapSel('[data-tune="keep"]');
+      const tk = await vp.evaluate(() => ({ proj: window.Eventide.app.project.objects.obj_00r.movement.gravity, label: window.Eventide.app.history[window.Eventide.app.history.length - 1].label }));
+      check('[iPhone 13] tapping a Feel preset tunes the running game, and Keep writes it into the project', tl.live === 10 && tl.proj !== 10 && tk.proj === 10 && tk.label === 'Tune movement: Hero', JSON.stringify({ tl, tk }));
+      await vp.evaluate(() => window.Eventide.app.call('closePreview'));
+      await sleep(150);
+
+      // drag and drop between grid cells with a finger
+      await vp.evaluate(() => { const { app } = window.Eventide; app.setFrame(1); app.setView('events'); });
+      await vp.waitForSelector('tr[data-id="ev_049"] td.evg-cell[data-col="obj_00r"]', { timeout: 5000 });
+      await sleep(200);
+      const cellAt = (ev, col) => vp.evaluate(([e, c]) => rectOf(document.querySelector(`tr[data-id="${e}"] td.evg-cell[data-col="${c}"]`)), [ev, col]);
+      await vp.evaluate(() => {
+        const td = document.querySelector('tr[data-id="ev_049"] td.evg-cell[data-col="obj_00r"]');
+        td.scrollIntoView({ block: 'center', inline: 'end' });
+        const host = td.closest('.evg-scroll');
+        const sticky = td.closest('tr').querySelector('.evg-sticky, td:first-child').getBoundingClientRect();
+        const want = (sticky.right + host.getBoundingClientRect().right) / 2;
+        const r = td.getBoundingClientRect();
+        host.scrollLeft += r.x + r.width / 2 - want;
+      });
+      await sleep(150);
+      const heroActs = (ev) => vp.evaluate((e) => {
+        const find = (evs) => { for (const x of evs) { if (x.id === e) return x; if (x.events) { const y = find(x.events); if (y) return y; } } return null; };
+        return find(window.Eventide.app.frame.events).actions.filter((a) => a.objectId === 'obj_00r').map((a) => a.code).join();
+      }, ev);
+      const hist = () => vp.evaluate(() => window.Eventide.app.history.length);
+      const src = await cellAt('ev_049', 'obj_00r');
+      const g0 = await hist();
+      // a quick swipe scrolls, it does not drag
+      await vt.drag({ x: src.cx, y: src.cy }, { x: src.cx, y: src.cy - 80 }, 6);
+      await sleep(200);
+      check('[iPhone 13] a quick swipe over a cell still scrolls and copies nothing', (await hist()) === g0 && (await heroActs('ev_04f')) === '', String(await hist()));
+      await vp.evaluate(() => {
+        const td = document.querySelector('tr[data-id="ev_049"] td.evg-cell[data-col="obj_00r"]');
+        td.scrollIntoView({ block: 'center', inline: 'end' });
+        const host = td.closest('.evg-scroll');
+        const sticky = td.closest('tr').querySelector('.evg-sticky, td:first-child').getBoundingClientRect();
+        const want = (sticky.right + host.getBoundingClientRect().right) / 2;
+        const r = td.getBoundingClientRect();
+        host.scrollLeft += r.x + r.width / 2 - want;
+      });
+      await sleep(200);
+      const s2 = await cellAt('ev_049', 'obj_00r');
+      const d2 = await cellAt('ev_04f', 'obj_00r');
+      const hitOk = await vp.evaluate(([x, y]) => { const el = document.elementFromPoint(x, y); const td = el && el.closest('td.evg-cell'); return !!td && td.dataset.col === 'obj_00r'; }, [s2.cx, s2.cy]);
+      await cdp7.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: s2.cx, y: s2.cy, id: 0 }] });
+      await sleep(330);
+      let midState = null;
+      for (let i = 1; i <= 10; i++) {
+        await cdp7.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: s2.cx + ((d2.cx - s2.cx) * i) / 10, y: s2.cy + ((d2.cy - s2.cy) * i) / 10, id: 0 }] });
+        await sleep(20);
+      }
+      midState = await vp.evaluate(() => { const t = document.querySelector('td.evg-cell.drop-ok'); return { ghost: !!document.querySelector('.evg-cell-ghost'), menus: document.querySelectorAll('.menu').length, target: t ? `${t.closest('tr').dataset.id}/${t.dataset.col}` : '' }; });
+      await cdp7.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      await sleep(200);
+      check('[iPhone 13] press, hold briefly and drag copies a cell onto another (one undo step)', hitOk && midState.ghost && midState.menus === 0 && midState.target === 'ev_04f/obj_00r' && (await heroActs('ev_04f')) === 'jump,add_value' && (await heroActs('ev_049')) === 'jump,add_value' && (await hist()) === g0 + 1, JSON.stringify({ hitOk, ...midState }));
+      await vp.evaluate(() => window.Eventide.app.undo());
+      await sleep(150);
+      await vp.evaluate(() => {
+        const td = document.querySelector('tr[data-id="ev_049"] td.evg-cell[data-col="obj_00r"]');
+        td.scrollIntoView({ block: 'center', inline: 'end' });
+        const host = td.closest('.evg-scroll');
+        const sticky = td.closest('tr').querySelector('.evg-sticky, td:first-child').getBoundingClientRect();
+        const want = (sticky.right + host.getBoundingClientRect().right) / 2;
+        const r = td.getBoundingClientRect();
+        host.scrollLeft += r.x + r.width / 2 - want;
+      });
+      await sleep(600);
+      const s3 = await cellAt('ev_049', 'obj_00r');
+      await vt.hold(s3.cx, s3.cy, 750);
+      await sleep(150);
+      const held = await vp.evaluate(() => ({ menus: document.querySelectorAll('.menu').length, ghost: !!document.querySelector('.evg-cell-ghost') }));
+      check('[iPhone 13] a hold without moving still opens the cell\'s menu', held.menus === 1 && !held.ghost && (await hist()) === g0, JSON.stringify(held));
+      await vp.keyboard.press('Escape');
+      await vc.close();
+    }
+
     // ================================================================ desktop: nothing of the phone UI shows
     const dctx = await newContext({ viewport: { width: 1400, height: 900 } });
     const dp = await dctx.newPage();

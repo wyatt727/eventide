@@ -4,7 +4,8 @@ import './styles/base.css';
 import { ALIGN_MODES } from './frame-align.js';
 import { app } from './app.js';
 import { prefs, loadPrefs, setPref, resetLayout, savePrefs } from './prefs.js';
-import { initAutosave, saveProjectFile, openProjectFile, loadSample, readAutosave } from './storage.js';
+import { initAutosave, saveProject, saveProjectAs, openProjectFile, loadSample, readAutosave } from './storage.js';
+import './cloud.js';
 import { buildShell, cmd, hidePanel, panelVisible, renderDocks, remountDocks } from './ui/layout.js';
 import { confirmDialog } from './ui/dialogs.js';
 import { registry, newProject } from '../runtime/index.js';
@@ -74,7 +75,8 @@ const sampleCommand = (id, label, which, icon = 'sparkle') => C({ id, label, ico
 sampleCommand('loadSample', 'Open the sample game (Lantern Hop)', 'lantern');
 sampleCommand('loadSampleBreakout', 'Open the second sample (Brick Breaker)', 'breakout');
 sampleCommand('newFromTemplate', 'New from the starter template', 'starter', 'frame');
-C({ id: 'save', label: 'Save project file', icon: 'save', keys: 'Ctrl+S', enabled: hasProject, run: () => saveProjectFile() });
+C({ id: 'save', label: 'Save', icon: 'save', keys: 'Ctrl+S', enabled: hasProject, run: () => saveProject() });
+C({ id: 'saveAs', label: 'Save as (download a copy)', icon: 'save', keys: 'Ctrl+Shift+S', enabled: hasProject, run: () => saveProjectAs() });
 C({ id: 'export', label: 'Export as HTML game (.zip)...', icon: 'export', keys: 'Ctrl+Shift+E', enabled: hasProject, run: () => app.call('exportHtml') });
 C({ id: 'undo', label: 'Undo', icon: 'undo', keys: 'Ctrl+Z', enabled: () => app.canUndo, run: () => app.undo() });
 C({ id: 'redo', label: 'Redo', icon: 'redo', keys: 'Ctrl+Y', enabled: () => app.canRedo, run: () => app.redo() });
@@ -139,7 +141,7 @@ const objectTypeItems = () => [...registry.objectTypes.values()].map((t) => ({
 }));
 
 const menus = [
-  { label: 'File', items: () => [cmd('new'), cmd('newFromTemplate'), cmd('open'), '-', cmd('loadSample'), cmd('loadSampleBreakout'), '-', cmd('save'), cmd('export'), '-', cmd('startScreen')] },
+  { label: 'File', items: () => [cmd('new'), cmd('newFromTemplate'), cmd('open'), '-', cmd('loadSample'), cmd('loadSampleBreakout'), '-', cmd('save'), cmd('saveAs'), '-', cmd('saveServer'), cmd('serverProjects'), cmd('share'), '-', cmd('export'), '-', cmd('startScreen')] },
   { label: 'Edit', items: () => [cmd('undo'), cmd('redo'), '-', cmd('cut'), cmd('copy'), cmd('paste'), cmd('duplicate'), cmd('duplicateGrid'), cmd('delete'), '-', cmd('selectAll'), cmd('rename'),
     {
       label: 'Align',

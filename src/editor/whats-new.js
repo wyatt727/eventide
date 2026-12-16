@@ -2,6 +2,20 @@
 // (tests/whatsnew.test.mjs checks that the two agree).
 export const WHATS_NEW = [
   {
+    version: '1.7.0',
+    items: [
+      'Explain: select event rows and press Explain in the event toolbar (or right-click > Explain (AI)...) to get what they do in plain English, line by line. The Movement settings in the Properties panel have an Explain button too: it says what each number does and which one to change for a different feel. You can ask a follow-up, and each use counts one toward the daily limit.',
+      'Ask AI answers questions: ask something like "how do I make the hero jump higher?" and it answers in plain words instead of making rows, with rows to add when they help (you still see them first). Questions and Explain use a quicker model; making rows uses the same model as before, and the Model list can still pick any of them.',
+      'Tune while it runs: press Tune in the preview (or T) and drag the movement numbers of an object; the running game changes right away. Keep writes the numbers into the project as one undo step, Revert puts back the ones it started with, and closing the preview without Keep leaves the project unchanged.',
+      'Feel presets for the Platform movement, in the Properties panel and in Tune: Floaty, Snappy and Heavy, plus Default. In Properties a preset is one undo step; in Tune it plays right away and Keep keeps it.',
+      'File > Save now saves over the project file you opened (in Chrome and Edge on a computer; the browser asks once, and again after a reload). Where the browser can\'t do that, such as Firefox, Safari and phones, Save downloads the file as before. Save as always downloads a new copy. Ctrl+S and Ctrl+Shift+S.',
+      'Save to the server: File > Save to the server keeps the project on the Eventide server under your access key, so you can open it on another computer. File > Projects on the server... lists them, opens one or one of its last 5 versions, and deletes. If the server copy was changed somewhere else since you opened it, Eventide asks before saving over it. Up to 50 projects of up to 20 MB each, and the autosave in this browser keeps working as before.',
+      'Share a game link: File > Share a game link... puts the game on the server as one page and gives you a link that anyone can play, without the editor. Share again to update the same link, and Unshare to take it down. Shared games run walled off from the editor, so they can\'t see your key or your projects, and search engines are asked not to list them. Up to 20 shared games of up to 25 MB each.',
+      'Drag cells in the event editor: drag a checked cell onto another cell to give it a copy of those actions (it replaces what that cell had; the cell you dragged keeps its own). Drag an empty cell onto a checked one to clear it. It works across rows and columns, in frame and object events. Actions the other object can\'t take are skipped with a note in the status bar, and if none fit the drop is refused. Esc cancels, each drop is one undo step, and a plain click still opens the cell. On touch screens, press and hold the cell briefly, then drag.',
+      'Projects are saved exactly as before, and older projects open unchanged.',
+    ],
+  },
+  {
     version: '1.6.1',
     items: [
       'Ask AI: pick the model and how hard it thinks (Effort) right in the box, next to Key. The lists come from the server, so a new model shows up without an update, and your pick is remembered in this browser.',

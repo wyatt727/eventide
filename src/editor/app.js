@@ -73,10 +73,13 @@ class App extends Emitter {
     return this.project ? this.project.frames[this.frameIndex] || this.project.frames[0] : null;
   }
 
-  loadProject(p, { fileName = null, keepView = false } = {}) {
+  loadProject(p, { fileName = null, keepView = false, origin = null } = {}) {
     const proj = normalizeProject(p);
     this.project = proj;
     this.fileName = fileName;
+    // Where the project came from and where Save puts it: { file: token of the remembered file handle,
+    // server: { id, updated, name } of the copy on the server, share: id of its shared link }.
+    this.origin = origin && typeof origin === 'object' ? { ...origin } : {};
     this.frameIndex = 0;
     this.history = [];
     this.future = [];

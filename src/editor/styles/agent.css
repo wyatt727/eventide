@@ -45,3 +45,25 @@
   .agent-rows .evl-kw { width: 30px; }
   .agent-input { font-size: 16px; } /* no zoom-on-focus on phones */
 }
+
+/* Answers to questions (1.7) and the Explain window */
+.agent-answer-box { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--line-soft); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--panel-2); }
+.agent-answer { line-height: 1.55; font-size: 13px; overflow-wrap: anywhere; }
+.agent-answer p { margin: 0 0 8px; }
+.agent-answer p:last-child, .agent-answer ul:last-child, .agent-answer ol:last-child { margin-bottom: 0; }
+.agent-answer h4 { font-size: 13px; margin: 10px 0 4px; }
+.agent-answer ul, .agent-answer ol { margin: 0 0 8px; padding-left: 20px; }
+.agent-answer li { margin: 3px 0; }
+.agent-note { margin: 0; color: var(--muted); font-size: 12px; }
+.explain-dlg .dlg-body { display: flex; flex-direction: column; min-height: 0; }
+.explain { display: flex; flex-direction: column; gap: 10px; min-height: 0; flex: 1; }
+.explain-out { overflow-y: auto; max-height: min(55vh, 520px); padding-right: 4px; }
+.explain-out > * + * { margin-top: 10px; }
+.explain-q { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--line-soft); }
+.explain-wait { color: var(--muted); font-style: italic; }
+.explain-error { color: var(--bad); }
+.explain-meta { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--muted); font-size: 12px; }
+.explain-follow { display: flex; flex-direction: column; gap: 6px; }
+.explain-input { width: 100%; resize: vertical; min-height: 44px; }
+.explain-btns { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+@media (max-width: 700px) { .explain-out { max-height: 52vh; } }

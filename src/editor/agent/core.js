@@ -20,6 +20,8 @@ export const LIMITS = {
   depth: 4, // groups inside groups
   lines: 30, // conditions or actions in one event
   text: 2000, // one parameter or comment
+  answer: 8000, // characters in a plain-text answer (questions and Explain)
+  explainItems: 40, // selected rows sent with an Explain request
 };
 
 const OBJECT_PARAM_TYPES = new Set(['object', 'objectOptional', 'collider']);
@@ -207,10 +209,12 @@ export function convertAgentRows(answer, project, { ownerId = null, sheetEvents 
   const errors = [];
   const added = { globals: [], texts: [], valueNames: [] };
   const fail = (where, msg) => { if (errors.length < 30) errors.push(where ? `${where}: ${msg}` : msg); };
-  if (!isPlainObject(answer)) return { ok: false, items: [], errors: ['The reply must be a JSON object with "rows".'], added };
-  const rows = answer.rows;
+  if (!isPlainObject(answer)) return { ok: false, items: [], errors: ['The reply must be a JSON object with "rows".'], added, note: '', answer: '' };
   const note = typeof answer.note === 'string' ? answer.note.trim().slice(0, 600) : '';
-  if (!Array.isArray(rows)) return { ok: false, items: [], errors: ['"rows" must be a list.'], added, note };
+  // A question gets a plain-text answer; rows are optional then.
+  const text = typeof answer.answer === 'string' ? answer.answer.trim().slice(0, LIMITS.answer) : '';
+  const rows = answer.rows === undefined || answer.rows === null ? (text ? [] : answer.rows) : answer.rows;
+  if (!Array.isArray(rows)) return { ok: false, items: [], errors: ['"rows" must be a list.'], added, note, answer: text };
 
   const owner = ownerId ? project.objects[ownerId] || null : null;
   const objects = Object.values(project.objects).filter((d) => inEvents(d, registry));
@@ -240,7 +244,7 @@ export function convertAgentRows(answer, project, { ownerId = null, sheetEvents 
     }
   };
   scan(rows, 0);
-  if (count > LIMITS.items) return { ok: false, items: [], errors: [`Too many rows (${count}); the most is ${LIMITS.items}. Make fewer rows.`], added, note };
+  if (count > LIMITS.items) return { ok: false, items: [], errors: [`Too many rows (${count}); the most is ${LIMITS.items}. Make fewer rows.`], added, note, answer: text };
 
   const objectNames = () => [...objects.map((d) => d.name), ...objectGroupList(project).map((g) => `Group: ${g.name}`), ...(owner ? ['Self'] : [])];
 
@@ -534,7 +538,7 @@ export function convertAgentRows(answer, project, { ownerId = null, sheetEvents 
 
   const items = convertList(rows, 0, '');
   if (!items.length && !errors.length && rows.length) fail('', 'no rows were made');
-  return { ok: errors.length === 0 && items.length > 0, items: errors.length ? [] : items, errors, added, note, empty: rows.length === 0 };
+  return { ok: errors.length === 0 && items.length > 0, items: errors.length ? [] : items, errors, added, note, answer: text, empty: rows.length === 0 };
 }
 
 /**
@@ -574,4 +578,129 @@ export function eventCount(items) {
   let n = 0;
   walkEvents(items, (it) => { if (it.type === 'event') n++; });
   return n;
+}
+
+// ---------------------------------------------------------------- questions and Explain
+const LEAD_IN = /^(please|pls|hey|ok|okay|so|um)[,\s]+/i;
+const QUESTION_START = /^(how|what|what's|whats|why|which|where|who|explain|describe|tell me|is there|are there|is it|is this|does|do i|do you|should|can i|could i|am i|why's|how's)\b/i;
+const ASK_TO_DO = /^(can you|could you|would you|will you|can u|could u)\b/i;
+const ASK_TO_TELL = /^(explain|describe|tell me|show me how|help me understand)\b/i;
+
+/**
+ * Is the request a question ("how do I add a double jump?", "what does Restrict do") rather than a request for
+ * rows ("when the player touches a coin, add 1 to score", "can you add a double jump?")? Questions go to the server
+ * in question mode, which answers in plain words (and may still offer rows).
+ */
+export function isQuestion(text) {
+  let s = String(text ?? '').trim();
+  for (let i = 0; i < 3 && LEAD_IN.test(s); i++) s = s.replace(LEAD_IN, '');
+  if (!s) return false;
+  if (ASK_TO_DO.test(s)) return ASK_TO_TELL.test(s.replace(ASK_TO_DO, '').trim());
+  if (QUESTION_START.test(s)) return true;
+  return /\?\s*$/.test(s);
+}
+
+/** The plain-text part of a question or Explain reply: its "answer" (or "note"), else the reply text itself. */
+export function answerFromReply(text) {
+  const parsed = parseAgentText(text);
+  if (!parsed.error) {
+    const a = parsed.answer;
+    const t = typeof a.answer === 'string' && a.answer.trim() ? a.answer : typeof a.note === 'string' ? a.note : '';
+    if (t.trim()) return t.trim().slice(0, LIMITS.answer);
+  }
+  const raw = String(text ?? '').trim();
+  if (!parsed.error) return '';
+  return raw.replace(/^```[a-z]*\s*/i, '').replace(/```\s*$/, '').trim().slice(0, LIMITS.answer);
+}
+
+/**
+ * A plain-text answer as blocks to show: paragraphs and lists ([{ type: 'p', text }, { type: 'ul'|'ol', items }]).
+ * Markdown the model slips in anyway (headings, bold, code marks) is reduced to plain text; nothing becomes HTML.
+ */
+export function answerBlocks(text) {
+  const clean = (t) => t.replace(/\*\*(.+?)\*\*/g, '$1').replace(/__(.+?)__/g, '$1').replace(/`([^`]+)`/g, '$1').replace(/^#{1,6}\s+/, '').trim();
+  const blocks = [];
+  let para = [];
+  let list = null;
+  const endPara = () => {
+    if (para.length) blocks.push({ type: 'p', text: clean(para.join(' ')) });
+    para = [];
+  };
+  const endList = () => {
+    if (list) blocks.push(list);
+    list = null;
+  };
+  for (const raw of String(text ?? '').replace(/\r/g, '').split('\n')) {
+    const line = raw.trim();
+    if (!line || /^```/.test(line)) {
+      endPara();
+      endList();
+      continue;
+    }
+    const bullet = /^[-*•]\s+(.*)$/.exec(line);
+    const num = /^\d+[.)]\s+(.*)$/.exec(line);
+    if (bullet || num) {
+      endPara();
+      const type = bullet ? 'ul' : 'ol';
+      if (list && list.type !== type) endList();
+      if (!list) list = { type, items: [] };
+      list.items.push(clean((bullet || num)[1]));
+      continue;
+    }
+    if (/^#{1,6}\s+/.test(line)) {
+      endPara();
+      endList();
+      blocks.push({ type: 'p', text: clean(line), heading: true });
+      continue;
+    }
+    if (list) {
+      // A line under a list item without its own bullet continues that item.
+      list.items[list.items.length - 1] += ` ${clean(line)}`;
+      continue;
+    }
+    para.push(line);
+  }
+  endPara();
+  endList();
+  return blocks.filter((b) => (b.type === 'p' ? b.text : b.items.length));
+}
+
+/** The slice for explaining selected rows: the usual project slice (smaller) plus the rows themselves. */
+export function explainRowsSlice(project, items, { frame = null, ownerId = null, registry = defaultRegistry } = {}) {
+  const chosen = items.slice(0, LIMITS.explainItems);
+  const rows = toAgentRows(chosen, project, registry);
+  const rowsBytes = JSON.stringify(rows).length;
+  const slice = projectSlice(project, { frame, ownerId, maxBytes: Math.max(4000, LIMITS.sliceBytes - rowsBytes), registry });
+  slice.explain = { rows, ...(items.length > chosen.length ? { truncated: true } : {}) };
+  return slice;
+}
+
+/** The slice for explaining an object's movement: the object list (names, types) plus every setting with its value. */
+export function explainMovementSlice(project, def, { frame = null, registry = defaultRegistry } = {}) {
+  const type = (def.movement && def.movement.type) || 'static';
+  const mv = registry.movements.get(type);
+  const defaults = mv && mv.defaults ? mv.defaults() : {};
+  const conf = { ...defaults, ...(def.movement || {}) };
+  const settings = [];
+  for (const f of (mv && mv.schema) || []) {
+    const key = String(f.key);
+    const value = key.split('.').reduce((o, k) => (o == null ? undefined : o[k]), conf);
+    const dflt = key.split('.').reduce((o, k) => (o == null ? undefined : o[k]), defaults);
+    const s = { label: f.label, key, type: f.type };
+    if (f.type === 'path') s.value = `${Array.isArray(value) ? value.length : 0} points`;
+    else if (f.type === 'select' && Array.isArray(f.options)) {
+      const o = f.options.find((x) => (Array.isArray(x) ? x[0] : x) === value);
+      s.value = o ? (Array.isArray(o) ? o[1] : o) : value;
+    } else s.value = value;
+    if (typeof f.min === 'number') s.min = f.min;
+    if (typeof f.max === 'number') s.max = f.max;
+    if (dflt !== undefined && f.type !== 'path') s.default = dflt;
+    if (f.hint) s.hint = f.hint;
+    settings.push(s);
+  }
+  const slice = projectSlice(project, { frame, maxBytes: 12000, registry });
+  delete slice.rows;
+  slice.editing = { kind: 'movement', object: def.name };
+  slice.explain = { movement: { object: def.name, type, name: mv ? mv.name : type, description: mv ? mv.description || '' : '', settings } };
+  return slice;
 }

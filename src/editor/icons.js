@@ -95,6 +95,7 @@ const P = {
   panelRight: 'M3 4h18v16H3z M15 4v16 M17 8h2 M17 11h2',
   fullscreen: 'M4 9V4h5 M15 4h5v5 M20 15v5h-5 M9 20H4v-5',
   gamepad: 'M7 7h10a5 5 0 014.6 7l-.6 1.5a2.5 2.5 0 01-4.3.6L15 14H9l-1.7 2.1a2.5 2.5 0 01-4.3-.6L2.4 14A5 5 0 017 7z M8 9.5v4 M6 11.5h4 M15.5 10.5h.01 M17.5 12.5h.01',
+  sliders: 'M4 6h9 M17 6h3 M15 4v4 M4 12h3 M11 12h9 M9 10v4 M4 18h11 M19 18h1 M17 16v4',
 };
 
 const NS = 'http://www.w3.org/2000/svg';

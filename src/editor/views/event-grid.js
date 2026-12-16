@@ -9,6 +9,7 @@ import { frameColumns, targetIcon, clearIconCache } from '../events/columns.js';
 import { describeCondition, describeAction } from '../events/describe.js';
 import * as ops from '../events/ops.js';
 import { agentBoxEl } from '../agent/ui.js';
+import { startCellDrag, cellClickSuppressed, cellDragActive } from '../events/cell-drag.js';
 import {
   eventToolbar, clickSelect, startRowDrag, visibleRowIds, eventMenu, conditionMenu, cellMenu, itemMenu,
   eventViewCommand, columnTakesActions, eventSummary, addColumnFlow,
@@ -170,15 +171,19 @@ app.registerView({
           class: ['evg-cell', acts.length && 'filled', allOff && 'dim', !acts.length && !can && 'na'],
           dataset: { col: c.id, count: acts.length },
           title: acts.length
-            ? `${c.name}:\n${acts.map((a, i) => `${i + 1}. ${describeAction(app.project, a, { withTarget: c.id === MISSING })}`).join('\n')}`
+            ? `${c.name}:\n${acts.map((a, i) => `${i + 1}. ${describeAction(app.project, a, { withTarget: c.id === MISSING })}`).join('\n')}${c.id === MISSING ? '' : '\n(drag onto another cell to copy these there)'}`
             : can ? `${c.name}: click to add an action` : `${c.name} has no actions`,
         }, acts.length ? [icon('check', 15), acts.length > 1 ? h('span', { class: 'evg-count' }, String(acts.length)) : null] : null);
+        // Drag a cell onto another to copy its actions there (an empty cell clears the one it is dropped on).
+        if (c.id !== MISSING) td.addEventListener('pointerdown', (e) => startCellDrag(e, td, scroller));
         td.addEventListener('click', () => {
+          if (cellClickSuppressed()) return;
           if (acts.length) showMenu(cellMenu(ev, c.id), { anchor: td });
           else if (can) ops.flowAddAction(ev.id, c.id);
         });
         td.addEventListener('contextmenu', (e) => {
           e.preventDefault();
+          if (cellDragActive()) return;
           showMenu(cellMenu(ev, c.id), { x: e.clientX, y: e.clientY });
         });
         tr.appendChild(td);

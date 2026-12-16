@@ -62,7 +62,7 @@ async function idbDel(key) {
 /** Save the open project to browser storage now. Returns where it went. */
 export async function autosaveNow() {
   if (!app.project) return null;
-  const record = JSON.stringify({ savedAt: Date.now(), fileName: app.fileName, frameIndex: app.frameIndex, project: app.project });
+  const record = JSON.stringify({ savedAt: Date.now(), fileName: app.fileName, frameIndex: app.frameIndex, origin: app.origin || {}, project: app.project });
   try {
     localStorage.setItem(AUTOSAVE_KEY, record);
     await idbDel(AUTOSAVE_KEY);
@@ -113,7 +113,7 @@ export function initAutosave() {
   window.addEventListener('beforeunload', () => {
     if (prefs.autosave && app.project) {
       try {
-        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ savedAt: Date.now(), fileName: app.fileName, frameIndex: app.frameIndex, project: app.project }));
+        localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ savedAt: Date.now(), fileName: app.fileName, frameIndex: app.frameIndex, origin: app.origin || {}, project: app.project }));
       } catch {
         // the debounced IndexedDB copy is recent enough
       }
@@ -127,19 +127,144 @@ export function safeFileName(name, ext) {
   return `${base}${ext}`;
 }
 
-/** Download the project as a .eventide.json file. */
-export function saveProjectFile() {
-  if (!app.project) return;
-  const p = cloneProject(app.project);
-  const name = app.fileName || safeFileName(p.name, '.eventide.json');
-  downloadBlob(JSON.stringify(p, null, 1), name, 'application/json');
-  app.fileName = name;
-  app.dirty = false;
-  app.emit('dirty', false);
-  app.status(`Saved ${name} to your downloads`);
+/** The project as the text of a .eventide.json file. */
+export function projectFileText(project = app.project) {
+  return JSON.stringify(cloneProject(project), null, 1);
 }
 
+function markSaved() {
+  app.dirty = false;
+  app.emit('dirty', false);
+}
+
+/** Download the project as a .eventide.json file (Save where the browser can't write to files, and Save as). */
+export function saveProjectFile({ asCopy = false } = {}) {
+  if (!app.project) return false;
+  const name = (!asCopy && app.fileName) || safeFileName(app.project.name, '.eventide.json');
+  downloadBlob(projectFileText(), name, 'application/json');
+  // A download is a new file: Save keeps writing to the file it already knows (if any).
+  if (!app.fileName || !(app.origin && app.origin.file)) app.fileName = name;
+  markSaved();
+  app.status(`Saved ${name} to your downloads`);
+  return true;
+}
+
+// ---------------------------------------------------------------- Save to the same file (1.7)
+// Where the browser lets a page write to a file the user picked (the File System Access API: Chrome and Edge on a
+// computer), Save writes back to the .eventide.json that was opened, or the one the first Save created. That file's
+// handle is kept in IndexedDB, so Save still knows the file after a reload (the browser may ask again whether
+// Eventide may save to it). Elsewhere (Firefox, Safari, phones) Save downloads, as before. Save as always downloads.
+const HANDLE_KEY = 'eventide.fileHandle';
+const FILE_TYPES = [{ description: 'Eventide project', accept: { 'application/json': ['.json', '.eventide'] } }];
+let memHandle = null; // { token, handle } (also when IndexedDB can't keep it)
+
+/** Can Save write straight to a file here? */
+export function canSaveInPlace() {
+  return typeof window !== 'undefined' && typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function' && window.isSecureContext !== false;
+}
+
+/** The handle of the file Save writes to, or null. */
+async function currentHandle() {
+  const token = app.origin && app.origin.file;
+  if (!token) return null;
+  if (memHandle && memHandle.token === token) return memHandle.handle;
+  try {
+    const rec = await idbGet(HANDLE_KEY);
+    if (rec && rec.token === token && rec.handle && typeof rec.handle.createWritable === 'function') {
+      memHandle = { token, handle: rec.handle };
+      return rec.handle;
+    }
+  } catch {
+    // no IndexedDB: only this session's handle
+  }
+  return null;
+}
+
+/** Remember a file for Save (one at a time: the open project's). */
+async function rememberHandle(handle) {
+  const token = `f${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+  memHandle = { token, handle };
+  app.origin = { ...(app.origin || {}), file: token };
+  try {
+    await idbSet(HANDLE_KEY, { token, handle, name: handle.name });
+  } catch {
+    // kept for this session only
+  }
+}
+
+/** May we write to this file? Asks the browser again when the permission has lapsed (after a reload). */
+async function mayWrite(handle) {
+  const opts = { mode: 'readwrite' };
+  try {
+    if (typeof handle.queryPermission !== 'function') return true;
+    if ((await handle.queryPermission(opts)) === 'granted') return true;
+    return (await handle.requestPermission(opts)) === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+/** Save: write over the open file where the browser allows it, otherwise download. Returns true when saved. */
+export async function saveProject() {
+  if (!app.project) return false;
+  if (!canSaveInPlace()) return saveProjectFile();
+  let handle = await currentHandle();
+  if (handle && !(await mayWrite(handle))) {
+    app.status(`The browser did not allow saving to ${handle.name}. Pick where to save it.`, 'warn');
+    handle = null;
+  }
+  if (!handle) {
+    try {
+      handle = await window.showSaveFilePicker({ suggestedName: app.fileName || safeFileName(app.project.name, '.eventide.json'), types: FILE_TYPES });
+    } catch (e) {
+      if (e && e.name === 'AbortError') {
+        app.status('Not saved');
+        return false;
+      }
+      return saveProjectFile();
+    }
+    await rememberHandle(handle);
+  }
+  try {
+    const w = await handle.createWritable();
+    await w.write(projectFileText());
+    await w.close();
+  } catch (e) {
+    app.status(`Could not save to ${handle.name}: ${e.message || e}. File > Save as downloads a copy.`, 'error');
+    return false;
+  }
+  app.fileName = handle.name;
+  markSaved();
+  app.status(`Saved ${handle.name}`);
+  if (prefs.autosave) autosaveNow(); // the autosave keeps which file this is (and stays as a copy)
+  return true;
+}
+
+/** Save as: always downloads a new .eventide.json file. */
+export function saveProjectAs() {
+  return saveProjectFile({ asCopy: true });
+}
+
+/** Mark the project saved somewhere else (the server). */
+export { markSaved };
+
 export async function openProjectFile() {
+  if (canSaveInPlace()) {
+    let handle = null;
+    try {
+      [handle] = await window.showOpenFilePicker({ types: FILE_TYPES, multiple: false });
+    } catch (e) {
+      if (e && e.name === 'AbortError') return false;
+      handle = null; // fall back to the plain file picker
+    }
+    if (handle) {
+      const file = await handle.getFile();
+      const text = await file.text();
+      if (!openProjectText(text, file.name)) return false;
+      await rememberHandle(handle);
+      return true;
+    }
+  }
   const [file] = await pickFiles({ accept: '.json,.eventide,application/json' });
   if (!file) return false;
   const text = await readFileAs(file, 'text');

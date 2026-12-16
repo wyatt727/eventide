@@ -36,7 +36,7 @@ async function showStart({ autosave } = {}) {
   if (saved && saved.project) {
     const name = saved.project.name || 'Untitled';
     actions.push(action('resume', 'restart', `Continue "${name}"`, `Autosaved ${when(saved.savedAt)}.`, () => {
-      app.loadProject(saved.project, { fileName: saved.fileName });
+      app.loadProject(saved.project, { fileName: saved.fileName, origin: saved.origin });
       if (saved.frameIndex) app.setFrame(saved.frameIndex);
       app.dirty = true;
       app.emit('dirty', true);
